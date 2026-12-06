@@ -723,9 +723,7 @@ class AsyncEventBuffer implements AsyncIterable<AppServerNormalizedEvent> {
   ) => void)[] = []
   private readonly queue: AppServerNormalizedEvent[] = []
   private readonly values: AppServerNormalizedEvent[] = []
-  private closed: boolean = false
-
-  constructor() {}
+  private closed = false
 
   get history(): readonly AppServerNormalizedEvent[] {
     return this.values
@@ -878,7 +876,9 @@ class AgentHandle implements AppServerAgentHandle {
       this.execution.state === "completed" ||
       this.execution.state === "failed"
     ) {
-      return () => {}
+      return () => {
+        /* empty */
+      }
     }
     this.execution.eventListeners.add(listener)
     return () => this.execution.eventListeners.delete(listener)
@@ -984,7 +984,9 @@ export class AppServerClient {
       }
       return client
     } catch (error) {
-      await client.close().catch(() => {})
+      await client.close().catch(() => {
+        /* empty */
+      })
       throw error
     }
   }
@@ -1319,10 +1321,14 @@ export class AppServerClient {
       itemIds: [],
       label: options.label ?? null,
       phase: options.phase ?? null,
-      rejectResult: () => {},
+      rejectResult: () => {
+        /* empty */
+      },
       requestedModel: model,
       resolvedModel: threadResult.model,
-      resolveResult: () => {},
+      resolveResult: () => {
+        /* empty */
+      },
       resultPromise: Promise.resolve(
         undefined as unknown as AppServerAgentCall
       ),
@@ -1354,7 +1360,9 @@ export class AppServerClient {
     )
     // Startup can fail or be canceled before a caller receives the handle.
     // Observe eager failures while preserving the original promise for result().
-    execution.resultPromise.catch(() => {})
+    execution.resultPromise.catch(() => {
+      /* empty */
+    })
     return execution
   }
 
@@ -1439,7 +1447,9 @@ export class AppServerClient {
       }),
       INTERRUPT_TIMEOUT_MS,
       `timed out interrupting turn ${execution.turnId}`
-    ).catch(() => {})
+    ).catch(() => {
+      /* empty */
+    })
   }
 
   async callAgent(
@@ -1828,7 +1838,9 @@ export class AppServerClient {
         this.exitPromise,
         SIGKILL_EXIT_TIMEOUT_MS,
         "timed out waiting for App Server exit after SIGKILL"
-      ).catch(() => {})
+      ).catch(() => {
+        /* empty */
+      })
     }
     this.state = "closed"
     this.resolveExit()

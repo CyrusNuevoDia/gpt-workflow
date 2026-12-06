@@ -79,7 +79,7 @@ export async function resolveAgentType(
       ...Object.keys(BUILTIN_AGENT_DEFINITIONS),
       ...customAgents.map((agent) => agent.name)
     ])
-  ].sort()
+  ].toSorted()
   throw new WorkflowArgumentError(
     `unknown agent type "${agentType}"; available agent types: ${available.join(", ")}`
   )
@@ -93,7 +93,7 @@ async function loadAgents(
   try {
     filenames = (await readdir(directory))
       .filter((filename) => filename.endsWith(".toml"))
-      .sort()
+      .toSorted()
   } catch (error) {
     if (isNodeError(error) && error.code === "ENOENT") {
       return []

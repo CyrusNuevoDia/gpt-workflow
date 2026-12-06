@@ -46,9 +46,7 @@ type Handler = (message: Message, process: FakeProcess) => void | Promise<void>
 class AsyncQueue<T> {
   private readonly values: T[] = []
   private readonly waiters: ((result: IteratorResult<T>) => void)[] = []
-  private ended: boolean = false
-
-  constructor() {}
+  private ended = false
 
   next(): Promise<IteratorResult<T>> {
     const value = this.values.shift()
@@ -84,7 +82,7 @@ class FakeProcess implements AppServerProcess {
   readonly messages: Message[] = []
   readonly stdoutQueue = new AsyncQueue<string>()
   readonly stdin: AppServerProcess["stdin"]
-  backpressure: boolean = false
+  backpressure = false
   private readonly handlers = new Map<
     string,
     ((...args: unknown[]) => void)[]

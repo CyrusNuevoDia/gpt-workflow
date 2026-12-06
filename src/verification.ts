@@ -584,7 +584,7 @@ function numberValue(value: unknown): number {
 export function buildInvocationMatrix(
   workflowFiles: string[]
 ): WorkflowInvocationPlan[] {
-  return [...workflowFiles].sort().flatMap((file) => {
+  return [...workflowFiles].toSorted().flatMap((file) => {
     const suite = file.replace(JAVASCRIPT_EXTENSION, "")
     const id = PARITY_ID.exec(file)?.[1] ?? file
     if (file === "parity-07b-nested-probe.js") {

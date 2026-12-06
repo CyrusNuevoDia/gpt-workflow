@@ -447,7 +447,9 @@ async function runWorkflowCommand(
     if (!clientPromise) {
       return
     }
-    const client = await clientPromise.catch(() => {})
+    const client = await clientPromise.catch(() => {
+      /* empty */
+    })
     await client?.close()
     clientPromise = undefined
   }
@@ -489,7 +491,9 @@ async function runWorkflowCommand(
     return finish(0)
   } catch (error) {
     stopListening()
-    await closeClient().catch(() => {})
+    await closeClient().catch(() => {
+      /* empty */
+    })
     const failure = failureRecord(error)
     emit({ error: failure, type: "run.failed" })
     dependencies.writeError(`gpt-workflow: ${failure.message}\n`)

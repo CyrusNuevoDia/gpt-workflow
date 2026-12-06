@@ -137,13 +137,13 @@ async function discoverDirectWorkflows(directory: string): Promise<string[]> {
       .map((line) => line.trim())
       .filter(Boolean)
       .map((path) => basename(path))
-      .sort()
+      .toSorted()
   }
   const entries = await readdir(directory, { withFileTypes: true })
   return entries
     .filter((entry) => entry.isFile() && entry.name.endsWith(".js"))
     .map((entry) => entry.name)
-    .sort()
+    .toSorted()
 }
 
 async function runInvocation(
@@ -626,7 +626,9 @@ function waitForEvent(
   timeoutMs = 180_000
 ): Promise<AppServerNormalizedEvent> {
   return new Promise((resolvePromise, reject) => {
-    let unsubscribe: () => void = () => {}
+    let unsubscribe: () => void = () => {
+      /* empty */
+    }
     const timer = setTimeout(() => {
       unsubscribe()
       reject(

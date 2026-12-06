@@ -40,7 +40,7 @@ async function discoverWorkflowNames(directory: string): Promise<string[]> {
     return entries
       .filter((entry) => entry.isFile() && entry.name.endsWith(".js"))
       .map((entry) => entry.name)
-      .sort()
+      .toSorted()
   } catch (error) {
     if (isMissingDirectory(error)) {
       return []
