@@ -236,19 +236,12 @@ jobs:
         name: publish[npm]
         run: npm publish "$RUNNER_TEMP"/release/npm/*.tgz
       - name: verify[npm]
+        timeout-minutes: 6
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          response="$RUNNER_TEMP/npm-registry.json"
-          for _ in {1..12}; do
-            code="$(curl --silent --show-error --output "$response" --write-out '%{http_code}' "https://registry.npmjs.org/gpt-workflow/$VERSION")"
-            if [[ "$code" == "200" ]] && bun scripts/verify-registry-artifacts.ts npm "$RUNNER_TEMP"/release/npm/*.tgz "$response"; then
-              exit 0
-            fi
-            sleep 5
-          done
-          echo "npm did not expose the expected artifact" >&2
-          exit 1
+          bun scripts/verify-registry-artifacts.ts npm "$RUNNER_TEMP"/release/npm/*.tgz \
+            "https://registry.npmjs.org/gpt-workflow/$VERSION" --wait
 
   publish-pypi:
     needs: [prepare, build, publish-npm]
@@ -292,19 +285,12 @@ jobs:
         with:
           packages-dir: dist
       - name: verify[pypi]
+        timeout-minutes: 6
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          response="$RUNNER_TEMP/pypi-registry.json"
-          for _ in {1..12}; do
-            code="$(curl --silent --show-error --output "$response" --write-out '%{http_code}' "https://pypi.org/pypi/gpt-workflow/$VERSION/json")"
-            if [[ "$code" == "200" ]] && bun scripts/verify-registry-artifacts.ts pypi dist "$response"; then
-              exit 0
-            fi
-            sleep 5
-          done
-          echo "PyPI did not expose the expected artifacts" >&2
-          exit 1
+          bun scripts/verify-registry-artifacts.ts pypi dist \
+            "https://pypi.org/pypi/gpt-workflow/$VERSION/json" --wait
 
   finalize:
     needs: [prepare, build, publish-npm, publish-pypi]
