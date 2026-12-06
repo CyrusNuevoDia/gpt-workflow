@@ -6,6 +6,19 @@ type ScheduledTask = {
   run: () => Promise<unknown>
 }
 
+// Settles exactly like `async () => run()` would: a synchronous throw rejects,
+// and a returned promise is adopted as a thenable (two extra microtasks), which
+// keeps queue release ordering identical to the original implementation.
+const callAsPromise = <T>(run: () => Promise<T>): Promise<T> => {
+  const { promise, reject, resolve } = Promise.withResolvers<T>()
+  try {
+    resolve(run())
+  } catch (error) {
+    reject(error)
+  }
+  return promise
+}
+
 export class AgentQueue {
   private readonly pending: ScheduledTask[] = []
   private readonly limit: number
@@ -31,7 +44,7 @@ export class AgentQueue {
     this.pending.push({
       reject,
       resolve: (value) => resolve(value as T),
-      run
+      run: () => callAsPromise(run)
     })
     this.drain()
     return promise
@@ -64,16 +77,19 @@ export class AgentQueue {
     }
   }
 
+  // Mirrors the microtask timing of the former
+  // `Promise.resolve().then(run).then(resolve, reject).finally(release)` chain:
+  // run() starts on a later microtask (never re-entrantly inside drain()), and
+  // the slot is released one microtask after settling, so the caller's
+  // continuation still observes it as held.
   private async runTask(task: ScheduledTask): Promise<void> {
     try {
-      // Yield first so run() never executes re-entrantly inside drain().
-      await Promise.resolve()
-      task.resolve(await task.run())
+      task.resolve(await Promise.resolve().then(task.run))
     } catch (error) {
       task.reject(error)
-    } finally {
-      this.active -= 1
-      this.drain()
     }
+    await Promise.resolve()
+    this.active -= 1
+    this.drain()
   }
 }
