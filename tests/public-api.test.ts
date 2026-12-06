@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test"
 
-// biome-ignore lint/performance/noNamespaceImport: The test asserts the complete runtime export set.
 import * as api from "../src/index.js"
 
 test("publishes only the deliberate runtime and App Server values", () => {

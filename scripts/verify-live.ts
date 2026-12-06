@@ -299,7 +299,6 @@ return await agent('Give one short progress update. Use the Bash tool to run: pr
         "workflow.agent.event",
         normalizedAgentEventPayload(event as unknown as Record<string, unknown>)
       )
-      // biome-ignore lint/suspicious/noUnnecessaryConditions: the callback can run after the enclosing execution settles
       if (settled) {
         return
       }
@@ -645,7 +644,6 @@ function waitForEvent(
   })
 }
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: this verifier intentionally assembles one auditable end-to-end report
 async function runFreshSweep(): Promise<{
   exitCode: number
   reportPath: string
@@ -781,7 +779,7 @@ async function runFreshSweep(): Promise<{
     const resumeRunId = `${runId}-resume`
     // Resume legs must run sequentially against the same workflow run ID.
     for (const [index, plan] of matrix.entries()) {
-      // biome-ignore lint/performance/noAwaitInLoops: each leg depends on journal state from the preceding leg
+      // oxlint-disable-next-line no-await-in-loop -- each leg depends on journal state from the preceding leg
       invocationRuns[index] = await runInvocation(
         plan,
         writer,

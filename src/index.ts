@@ -1,5 +1,4 @@
 export type { AgentDefinition } from "./agent-registry.js"
-// biome-ignore lint/performance/noBarrelFile: This is the deliberate public package entrypoint.
 export {
   BUILTIN_AGENT_DEFINITIONS,
   resolveAgentType
