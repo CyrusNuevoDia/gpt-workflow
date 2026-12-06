@@ -248,18 +248,19 @@ const EVENT_FIELDS: Record<string, readonly string[]> = {
 
 let redactionCount = 0
 
+const redactSecret = (match: string): string => {
+  redactionCount += 1
+  if (BEARER_PREFIX.test(match)) {
+    return "Bearer [REDACTED]"
+  }
+  const keyMatch = SECRET_KEY_PREFIX.exec(match)
+  return keyMatch ? `${keyMatch[1]}[REDACTED]` : "[REDACTED]"
+}
+
 export const redactText = (value: string): string => {
   let result = value
   for (const pattern of SECRET_PATTERNS) {
-    // oxlint-disable-next-line no-loop-func -- the callback runs synchronously inside replace
-    result = result.replace(pattern, (match) => {
-      redactionCount += 1
-      if (BEARER_PREFIX.test(match)) {
-        return "Bearer [REDACTED]"
-      }
-      const keyMatch = SECRET_KEY_PREFIX.exec(match)
-      return keyMatch ? `${keyMatch[1]}[REDACTED]` : "[REDACTED]"
-    })
+    result = result.replace(pattern, redactSecret)
   }
   return result.length > 4096 ? `${result.slice(0, 4096)}…[TRUNCATED]` : result
 }
