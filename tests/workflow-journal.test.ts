@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
+
 import type { AppServerClient } from "../src/app-server.js"
 import {
   parseWorkflowJournalEntry,
@@ -99,56 +100,56 @@ test.each([
     name: "unterminated partial record",
     source: `${completedJournal}{`
   }
-])("resume rejects $name history before workflow or agent execution", async ({
-  source,
-  line
-}) => {
-  const directory = await mkdtemp(
-    join(tmpdir(), "gpt-workflow-invalid-journal-")
-  )
-  const path = join(directory, "journal.jsonl")
-  const events: unknown[] = []
-  let agentStarts = 0
-  const appServer = {
-    startAgent: () => {
-      agentStarts += 1
-      throw new Error("agent must not start")
-    }
-  } as unknown as AppServerClient
-  try {
-    if (source !== null) {
-      await writeFile(path, source)
-    }
-    let failure: unknown
+])(
+  "resume rejects $name history before workflow or agent execution",
+  async ({ source, line }) => {
+    const directory = await mkdtemp(
+      join(tmpdir(), "gpt-workflow-invalid-journal-")
+    )
+    const path = join(directory, "journal.jsonl")
+    const events: unknown[] = []
+    let agentStarts = 0
+    const appServer = {
+      startAgent: () => {
+        agentStarts += 1
+        throw new Error("agent must not start")
+      }
+    } as unknown as AppServerClient
     try {
-      await runWorkflowScript(
-        "export const meta = { name: 'integrity', description: 'Resume integrity probe' }\nlog('body executed'); return await agent('work', { model: 'gpt-5.6-sol' })",
-        {
-          appServer,
-          onWorkflowEvent: (event) => events.push(event),
-          resumeFromRunId: "run",
-          runDirectory: directory
-        }
-      )
-    } catch (error) {
-      failure = error
+      if (source !== null) {
+        await writeFile(path, source)
+      }
+      let failure: unknown
+      try {
+        await runWorkflowScript(
+          "export const meta = { name: 'integrity', description: 'Resume integrity probe' }\nlog('body executed'); return await agent('work', { model: 'gpt-5.6-sol' })",
+          {
+            appServer,
+            onWorkflowEvent: (event) => events.push(event),
+            resumeFromRunId: "run",
+            runDirectory: directory
+          }
+        )
+      } catch (error) {
+        failure = error
+      }
+      expect(events).toEqual([])
+      expect(agentStarts).toBe(0)
+      expect(failure).toBeInstanceOf(Error)
+      expect((failure as Error).message).toContain(path)
+      if (line !== null) {
+        expect((failure as Error).message).toContain(`line ${line}`)
+      }
+      if (source === null) {
+        await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" })
+      } else {
+        expect(await readFile(path)).toEqual(Buffer.from(source))
+      }
+    } finally {
+      await rm(directory, { force: true, recursive: true })
     }
-    expect(events).toEqual([])
-    expect(agentStarts).toBe(0)
-    expect(failure).toBeInstanceOf(Error)
-    expect((failure as Error).message).toContain(path)
-    if (line !== null) {
-      expect((failure as Error).message).toContain(`line ${line}`)
-    }
-    if (source === null) {
-      await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" })
-    } else {
-      expect(await readFile(path)).toEqual(Buffer.from(source))
-    }
-  } finally {
-    await rm(directory, { force: true, recursive: true })
   }
-})
+)
 
 test("fresh runs create empty journals that agentless runs can resume", async () => {
   const directory = await mkdtemp(join(tmpdir(), "gpt-workflow-empty-journal-"))

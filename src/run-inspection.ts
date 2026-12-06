@@ -1,5 +1,6 @@
 import { open, readFile } from "node:fs/promises"
 import { join } from "node:path"
+
 import type { AppServerJSONValue } from "./app-server.js"
 import { parseWorkflowJournalEntry } from "./workflow-journal.js"
 import {
@@ -353,16 +354,14 @@ function readPhase(record: EventRecord): RunPhase | null {
 }
 
 function makeRunAgents(agents: Map<string, MutableAgent>): RunAgent[] {
-  return [...agents.values()].map(
-    (agent): RunAgent => ({
-      agentId: agent.agentId,
-      label: agent.label,
-      model: agent.model,
-      phase: agent.phase,
-      status: agent.terminalStatus ?? "incomplete",
-      tokens: agent.tokens
-    })
-  )
+  return [...agents.values()].map((agent): RunAgent => ({
+    agentId: agent.agentId,
+    label: agent.label,
+    model: agent.model,
+    phase: agent.phase,
+    status: agent.terminalStatus ?? "incomplete",
+    tokens: agent.tokens
+  }))
 }
 
 function rollUpPhases(

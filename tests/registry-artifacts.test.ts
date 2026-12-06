@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+
 import {
   verifyNPMArtifact,
   verifyPyPIArtifacts,
@@ -71,35 +72,37 @@ test("PyPI verification requires the exact wheel and sdist hashes", async () => 
   })
 })
 
-test.concurrent.each([
-  200, 503
-])("post-publish npm verification succeeds after initial HTTP %i", async (status) => {
-  await withDirectory(async (directory) => {
-    const tarball = join(directory, "gpt-workflow-1.2.3.tgz")
-    await writeFile(tarball, "npm artifact")
-    const hash = new Bun.CryptoHasher("sha512")
-      .update("npm artifact")
-      .digest("base64")
-    let initialStatus = status
-    using server = Bun.serve({
-      fetch: () => {
-        if (initialStatus === 503) {
-          initialStatus = 200
-          return new Response(null, { status: 503 })
-        }
-        return Response.json({ dist: { integrity: `sha512-${hash}` } })
-      },
-      hostname: "127.0.0.1",
-      port: 0
+test.concurrent.each([200, 503])(
+  "post-publish npm verification succeeds after initial HTTP %i",
+  async (status) => {
+    await withDirectory(async (directory) => {
+      const tarball = join(directory, "gpt-workflow-1.2.3.tgz")
+      await writeFile(tarball, "npm artifact")
+      const hash = new Bun.CryptoHasher("sha512")
+        .update("npm artifact")
+        .digest("base64")
+      let initialStatus = status
+      using server = Bun.serve({
+        fetch: () => {
+          if (initialStatus === 503) {
+            initialStatus = 200
+            return new Response(null, { status: 503 })
+          }
+          return Response.json({ dist: { integrity: `sha512-${hash}` } })
+        },
+        hostname: "127.0.0.1",
+        port: 0
+      })
+      await waitForRegistryArtifacts(
+        "npm",
+        tarball,
+        server.url,
+        status === 200 ? 1000 : 9000
+      )
     })
-    await waitForRegistryArtifacts(
-      "npm",
-      tarball,
-      server.url,
-      status === 200 ? 1000 : 9000
-    )
-  })
-}, 10_000)
+  },
+  10_000
+)
 
 test.concurrent("post-publish PyPI verification waits for the second matching file", async () => {
   await withDirectory(async (directory) => {
