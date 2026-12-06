@@ -2,6 +2,7 @@ import { defineConfig } from "oxlint"
 import core from "ultracite/oxlint/core"
 
 export default defineConfig({
+  env: core.env,
   extends: [core],
   ignorePatterns: [
     ...core.ignorePatterns,
@@ -42,19 +43,21 @@ export default defineConfig({
     "typescript/consistent-generic-constructors": "off",
     "class-methods-use-this": "off",
     "max-classes-per-file": "off",
-    "promise/prefer-await-to-then": "off",
     "promise/prefer-await-to-callbacks": "off",
     "promise/avoid-new": "off",
     "promise/param-names": "off",
     "promise/prefer-catch": "off",
     "node/callback-return": "off",
+    // These four call sites hand rejections to a second then() argument or a
+    // promise that already catches, which these rules don't follow.
+    "promise/catch-or-return": "off",
+    "promise/always-return": "off",
 
     // Rules whose Biome counterpart passed this code but whose oxlint version
-    // flags more: useConsistentArrayType, useSortedKeys, noUselessUndefined,
+    // flags more: useConsistentArrayType, noUselessUndefined,
     // and noExcessiveCognitiveComplexity (oxlint measures cyclomatic
     // complexity, which flags long but flat dispatchers).
     "typescript/array-type": "off",
-    "sort-keys": "off",
     "unicorn/no-useless-undefined": "off",
     complexity: "off",
 
