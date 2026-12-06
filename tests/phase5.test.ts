@@ -231,7 +231,7 @@ test("lifetime, boundary, and budget caps are explicit and catchable", async () 
 
 test("cancellation is shared with queued child work", async () => {
   const controller = new AbortController()
-  let started = false
+  const agentStarted = Promise.withResolvers<undefined>()
   const promise = runWorkflowScript(
     script(`
     return await parallel([
@@ -241,7 +241,7 @@ test("cancellation is shared with queued child work", async () => {
   `),
     {
       agent: async () => {
-        started = true
+        agentStarted.resolve(undefined)
         await Promise.withResolvers<never>().promise
         return "unreachable"
       },
@@ -249,11 +249,7 @@ test("cancellation is shared with queued child work", async () => {
       signal: controller.signal
     }
   )
-  // oxlint-disable-next-line no-unmodified-loop-condition -- the agent callback sets started
-  while (!started) {
-    // oxlint-disable-next-line no-await-in-loop -- yield until the agent starts
-    await Promise.resolve()
-  }
+  await agentStarted.promise
   controller.abort()
   await expect(promise).rejects.toMatchObject({ name: "WorkflowCanceledError" })
 })
@@ -456,8 +452,10 @@ test("journal replay is byte-identical, repeatable, and invalidates the later pr
   `,
     "resume-probe"
   )
-  // oxlint-disable-next-line no-plusplus -- counts resumed live calls
-  const liveAgent = () => Promise.resolve(`live-${++liveCalls}`)
+  const liveAgent = () => {
+    liveCalls += 1
+    return Promise.resolve(`live-${liveCalls}`)
+  }
   try {
     const first = await runWorkflowScript(source, {
       agent: liveAgent,
