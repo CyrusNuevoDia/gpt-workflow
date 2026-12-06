@@ -918,42 +918,39 @@ const executeWorkflow = async (
     return true
   }
 
-  const runParallelSlot = async (
-    thunk: unknown,
-    index: number
-  ): Promise<JSONValue> => {
-    try {
-      // Thunks start on a later microtask, never synchronously inside parallel().
-      await Promise.resolve()
-      if (typeof thunk !== "function") {
-        throw new TypeError("parallel() entries must be thunks")
-      }
-      const slotValue = await (thunk as () => unknown)()
-      return marshal(
-        slotValue === undefined ? null : (slotValue as JSONValue),
-        `parallel[${index}]`
-      )
-    } catch (error) {
-      if (
-        typeof error === "object" &&
-        error !== null &&
-        (error as { name?: unknown }).name === "WorkflowCanceledError"
-      ) {
-        throw error
-      }
-      failures.push({
-        index,
-        kind: "parallel",
-        message: describeError(error)
-      })
-      return null
+  const recordParallelFailure = (index: number) => (error: unknown) => {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      (error as { name?: unknown }).name === "WorkflowCanceledError"
+    ) {
+      throw error
     }
+    failures.push({
+      index,
+      kind: "parallel",
+      message: describeError(error)
+    })
+    return null
   }
 
   const parallel = makeSafeHostFunction((thunks: unknown) => {
     assertCollection("parallel", thunks)
     const slots = (thunks as unknown[]).map((thunk, index) =>
-      runParallelSlot(thunk, index)
+      Promise.resolve()
+        .then(() => {
+          if (typeof thunk !== "function") {
+            throw new TypeError("parallel() entries must be thunks")
+          }
+          return (thunk as () => unknown)()
+        })
+        .then((slotValue) =>
+          marshal(
+            slotValue === undefined ? null : (slotValue as JSONValue),
+            `parallel[${index}]`
+          )
+        )
+        .catch(recordParallelFailure(index))
     )
     return Promise.all(slots).then((results) =>
       marshal(results, "parallel result")
