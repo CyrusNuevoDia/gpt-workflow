@@ -6,11 +6,31 @@ import type { AnySchema, ValidateFunction } from "ajv"
 
 import { resolveAgentType } from "./agent-registry.js"
 import type { AgentDefinition } from "./agent-registry.js"
+import { AgentHandle } from "./app-server-agent-handle.js"
+import type { AgentExecution } from "./app-server-agent-handle.js"
+import { AppServerError } from "./app-server-error.js"
+import { AsyncEventBuffer } from "./app-server-event-buffer.js"
+import { AppServerModelError } from "./app-server-model-error.js"
+import { AppServerProcessError } from "./app-server-process-error.js"
+import { AppServerProtocolError } from "./app-server-protocol-error.js"
+import { AppServerRemoteError } from "./app-server-remote-error.js"
+import { AppServerResultError } from "./app-server-result-error.js"
+import { AppServerTimeoutError } from "./app-server-timeout-error.js"
+import { AppServerTurnError } from "./app-server-turn-error.js"
+
+export { AppServerError } from "./app-server-error.js"
+export { AppServerModelError } from "./app-server-model-error.js"
+export { AppServerProcessError } from "./app-server-process-error.js"
+export { AppServerProtocolError } from "./app-server-protocol-error.js"
+export { AppServerRemoteError } from "./app-server-remote-error.js"
+export { AppServerResultError } from "./app-server-result-error.js"
+export { AppServerTimeoutError } from "./app-server-timeout-error.js"
+export { AppServerTurnError } from "./app-server-turn-error.js"
 
 const SENSITIVE_EVENT_KEY =
-  /(?:authorization|api[-_]?key|access[-_]?token|cookie|password|secret|environment)/i
-const SENSITIVE_EVENT_EXACT_KEY = /^(?:token|env)$/i
-const TRAILING_CARRIAGE_RETURN = /\r$/
+  /(?:authorization|api[-_]?key|access[-_]?token|cookie|password|secret|environment)/iu
+const SENSITIVE_EVENT_EXACT_KEY = /^(?:token|env)$/iu
+const TRAILING_CARRIAGE_RETURN = /\r$/u
 const SUBAGENT_DEVELOPER_INSTRUCTIONS =
   "You are a subagent inside a deterministic workflow program. Your final message is consumed verbatim as a return value by the orchestrating program; it is never shown to a human. Return only the requested data — no preamble, no commentary, and no markdown fences unless the prompt asks for them."
 const MAX_STRUCTURED_OUTPUT_RETRIES = 2
@@ -285,68 +305,6 @@ export type AppServerAgentCall = {
   result: AppServerJSONValue
 }
 
-export class AppServerError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options)
-    this.name = "AppServerError"
-  }
-}
-
-export class AppServerProtocolError extends AppServerError {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options)
-    this.name = "AppServerProtocolError"
-  }
-}
-
-export class AppServerTimeoutError extends AppServerError {
-  constructor(message: string) {
-    super(message)
-    this.name = "AppServerTimeoutError"
-  }
-}
-
-export class AppServerProcessError extends AppServerError {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options)
-    this.name = "AppServerProcessError"
-  }
-}
-
-export class AppServerRemoteError extends AppServerError {
-  readonly code: number | string | undefined
-
-  constructor(message: string, code?: number | string) {
-    super(message)
-    this.name = "AppServerRemoteError"
-    this.code = code
-  }
-}
-
-export class AppServerModelError extends AppServerError {
-  constructor(message: string) {
-    super(message)
-    this.name = "AppServerModelError"
-  }
-}
-
-export class AppServerTurnError extends AppServerError {
-  readonly status: string
-
-  constructor(status: string, message: string) {
-    super(message)
-    this.name = "AppServerTurnError"
-    this.status = status
-  }
-}
-
-export class AppServerResultError extends AppServerError {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options)
-    this.name = "AppServerResultError"
-  }
-}
-
 type PendingRequest = {
   method: string
   reject: (error: unknown) => void
@@ -371,18 +329,14 @@ type ItemCompletedParams = {
   turnId: string
 }
 
-function isRecord(value: unknown): value is RecordValue {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-}
+const isRecord = (value: unknown): value is RecordValue =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
 
-function isRequestId(value: unknown): value is string | number {
-  return (
-    (typeof value === "string" && value.length > 0) ||
-    (typeof value === "number" && Number.isSafeInteger(value))
-  )
-}
+const isRequestId = (value: unknown): value is string | number =>
+  (typeof value === "string" && value.length > 0) ||
+  (typeof value === "number" && Number.isSafeInteger(value))
 
-function describeError(error: unknown): string {
+const describeError = (error: unknown): string => {
   if (error instanceof Error) {
     return error.message
   }
@@ -392,7 +346,11 @@ function describeError(error: unknown): string {
   return String(error)
 }
 
-function readString(record: RecordValue, key: string, message: string): string {
+const readString = (
+  record: RecordValue,
+  key: string,
+  message: string
+): string => {
   const value = record[key]
   if (typeof value !== "string" || value.length === 0) {
     throw new AppServerProtocolError(message)
@@ -400,10 +358,12 @@ function readString(record: RecordValue, key: string, message: string): string {
   return value
 }
 
-function readModelListResult(value: unknown): {
+const readModelListResult = (
+  value: unknown
+): {
   data: AppServerModel[]
   nextCursor: string | null
-} {
+} => {
   if (!(isRecord(value) && Array.isArray(value.data))) {
     throw new AppServerProtocolError(
       "model/list response must contain a data array"
@@ -436,10 +396,12 @@ function readModelListResult(value: unknown): {
   return { data, nextCursor }
 }
 
-function readThreadStartResult(value: unknown): {
+const readThreadStartResult = (
+  value: unknown
+): {
   threadId: string
   model: string
-} {
+} => {
   if (!(isRecord(value) && isRecord(value.thread))) {
     throw new AppServerProtocolError(
       "thread/start response must contain a thread object"
@@ -459,7 +421,7 @@ function readThreadStartResult(value: unknown): {
   }
 }
 
-function readTurnStartResult(value: unknown): { turnId: string } {
+const readTurnStartResult = (value: unknown): { turnId: string } => {
   if (!(isRecord(value) && isRecord(value.turn))) {
     throw new AppServerProtocolError(
       "turn/start response must contain a turn object"
@@ -474,7 +436,7 @@ function readTurnStartResult(value: unknown): { turnId: string } {
   }
 }
 
-function readTurnSteerResult(value: unknown): AppServerSteerResult {
+const readTurnSteerResult = (value: unknown): AppServerSteerResult => {
   if (!isRecord(value)) {
     throw new AppServerProtocolError("turn/steer response must be an object")
   }
@@ -487,7 +449,7 @@ function readTurnSteerResult(value: unknown): AppServerSteerResult {
   }
 }
 
-function readTurnInterruptResult(value: unknown): void {
+const readTurnInterruptResult = (value: unknown): void => {
   if (!isRecord(value)) {
     throw new AppServerProtocolError(
       "turn/interrupt response must be an object"
@@ -495,7 +457,7 @@ function readTurnInterruptResult(value: unknown): void {
   }
 }
 
-function readInitializeResult(value: unknown): AppServerInitializeResult {
+const readInitializeResult = (value: unknown): AppServerInitializeResult => {
   if (!isRecord(value)) {
     throw new AppServerProtocolError("initialize response must be an object")
   }
@@ -523,7 +485,9 @@ function readInitializeResult(value: unknown): AppServerInitializeResult {
   }
 }
 
-function readItemCompletedParams(value: unknown): ItemCompletedParams | null {
+const readItemCompletedParams = (
+  value: unknown
+): ItemCompletedParams | null => {
   if (
     !isRecord(value) ||
     typeof value.threadId !== "string" ||
@@ -539,7 +503,9 @@ function readItemCompletedParams(value: unknown): ItemCompletedParams | null {
   }
 }
 
-function readTurnCompletedParams(value: unknown): TurnCompletedParams | null {
+const readTurnCompletedParams = (
+  value: unknown
+): TurnCompletedParams | null => {
   if (
     !isRecord(value) ||
     typeof value.threadId !== "string" ||
@@ -559,19 +525,19 @@ function readTurnCompletedParams(value: unknown): TurnCompletedParams | null {
   }
 }
 
-function stringOrNull(value: unknown): string | null {
-  return typeof value === "string" ? value : null
-}
+const stringOrNull = (value: unknown): string | null =>
+  typeof value === "string" ? value : null
 
-function numberOrNull(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null
-}
+const numberOrNull = (value: unknown): number | null =>
+  typeof value === "number" && Number.isFinite(value) ? value : null
 
-function booleanOrNull(value: unknown): boolean | null {
-  return typeof value === "boolean" ? value : null
-}
+const booleanOrNull = (value: unknown): boolean | null =>
+  typeof value === "boolean" ? value : null
 
-function asJSONValue(value: unknown): AppServerJSONValue | null {
+const sensitiveEventKey = (key: string): boolean =>
+  SENSITIVE_EVENT_KEY.test(key) || SENSITIVE_EVENT_EXACT_KEY.test(key)
+
+const asJSONValue = (value: unknown): AppServerJSONValue | null => {
   if (value === null) {
     return null
   }
@@ -595,46 +561,41 @@ function asJSONValue(value: unknown): AppServerJSONValue | null {
   return null
 }
 
-function sensitiveEventKey(key: string): boolean {
-  return SENSITIVE_EVENT_KEY.test(key) || SENSITIVE_EVENT_EXACT_KEY.test(key)
-}
-
-function reasoningKind(method: string): string {
+const reasoningKind = (method: string): string => {
   if (!method.endsWith("textDelta")) {
     return "summary-part"
   }
   return method.includes("summary") ? "summary" : "text"
 }
 
-function fileEventKind(method: string): string {
+const fileEventKind = (method: string): string => {
   if (method.endsWith("patchUpdated")) {
     return "patch-updated"
   }
   return method === "turn/diff/updated" ? "diff" : "output-delta"
 }
 
-function commandEventPayload(method: string, params: RecordValue): RecordValue {
-  return {
-    capReached:
-      booleanOrNull(params.capReached) ??
-      booleanOrNull(params.stdoutCapReached),
-    commandKind: method.endsWith("terminalInteraction")
-      ? "terminal-interaction"
-      : "output-delta",
-    data: method === "process/exited" ? asJSONValue(params) : null,
-    delta: stringOrNull(params.delta) ?? stringOrNull(params.stdout),
-    processId:
-      stringOrNull(params.processId) ?? stringOrNull(params.processHandle),
-    stream: stringOrNull(params.stream),
-    type: "command"
-  }
-}
+const commandEventPayload = (
+  method: string,
+  params: RecordValue
+): RecordValue => ({
+  capReached:
+    booleanOrNull(params.capReached) ?? booleanOrNull(params.stdoutCapReached),
+  commandKind: method.endsWith("terminalInteraction")
+    ? "terminal-interaction"
+    : "output-delta",
+  data: method === "process/exited" ? asJSONValue(params) : null,
+  delta: stringOrNull(params.delta) ?? stringOrNull(params.stdout),
+  processId:
+    stringOrNull(params.processId) ?? stringOrNull(params.processHandle),
+  stream: stringOrNull(params.stream),
+  type: "command"
+})
 
-function recordOrEmpty(value: unknown): RecordValue {
-  return isRecord(value) ? value : {}
-}
+const recordOrEmpty = (value: unknown): RecordValue =>
+  isRecord(value) ? value : {}
 
-function itemSubject(item: RecordValue): AppServerEventSubject {
+const itemSubject = (item: RecordValue): AppServerEventSubject => {
   switch (item.type) {
     case "agentMessage": {
       return "message"
@@ -664,11 +625,13 @@ function itemSubject(item: RecordValue): AppServerEventSubject {
   }
 }
 
-function notificationIds(params: unknown): {
+const notificationIds = (
+  params: unknown
+): {
   threadId: string | null
   turnId: string | null
   itemId: string | null
-} {
+} => {
   if (!isRecord(params)) {
     return { itemId: null, threadId: null, turnId: null }
   }
@@ -683,27 +646,138 @@ function notificationIds(params: unknown): {
   }
 }
 
-function withTimeout<T>(
+type NotificationIds = ReturnType<typeof notificationIds>
+
+type NotificationEventPayload = (
+  params: RecordValue,
+  method: string
+) => Record<string, unknown>
+
+const lifecyclePayload =
+  (
+    subject: AppServerEventSubject,
+    lifecycle: AppServerEventLifecycle,
+    status: string
+  ): NotificationEventPayload =>
+  () => ({
+    item: null,
+    itemType: null,
+    lifecycle,
+    status,
+    subject,
+    type: "lifecycle"
+  })
+
+const planPayload: NotificationEventPayload = (params, method) =>
+  method === "item/plan/delta"
+    ? {
+        delta: stringOrNull(params.delta),
+        explanation: null,
+        plan: null,
+        type: "plan"
+      }
+    : {
+        delta: null,
+        explanation: stringOrNull(params.explanation),
+        plan: asJSONValue(params.plan),
+        type: "plan"
+      }
+
+const reasoningPayload: NotificationEventPayload = (params, method) => ({
+  delta: stringOrNull(params.delta),
+  index: numberOrNull(params.summaryIndex ?? params.contentIndex),
+  reasoningKind: reasoningKind(method),
+  type: "reasoning"
+})
+
+const commandPayload: NotificationEventPayload = (params, method) =>
+  commandEventPayload(method, params)
+
+const filePayload: NotificationEventPayload = (params, method) => ({
+  changes: asJSONValue(params.changes),
+  delta: stringOrNull(params.delta) ?? stringOrNull(params.diff),
+  fileKind: fileEventKind(method),
+  type: "file"
+})
+
+const toolPayload: NotificationEventPayload = (params, method) => ({
+  data: asJSONValue(params),
+  message: stringOrNull(params.message) ?? stringOrNull(params.status),
+  toolKind:
+    method === "item/mcpToolCall/progress" ? "mcp-progress" : "mcp-server",
+  type: "tool"
+})
+
+const errorPayload: NotificationEventPayload = (params) => {
+  const error = isRecord(params.error)
+    ? stringOrNull(params.error.message)
+    : null
+  return {
+    message: error ?? "App Server reported an error",
+    type: "error",
+    willRetry: booleanOrNull(params.willRetry)
+  }
+}
+
+// Stateless notification-to-event mappings. Notifications that also update
+// agent state (turns, items, usage) are routed by AppServerClient directly.
+const NOTIFICATION_EVENT_PAYLOADS = new Map<string, NotificationEventPayload>([
+  [
+    "item/agentMessage/delta",
+    (params) => ({
+      delta: stringOrNull(params.delta) ?? "",
+      type: "message-delta"
+    })
+  ],
+  ["item/plan/delta", planPayload],
+  ["turn/plan/updated", planPayload],
+  [
+    "model/rerouted",
+    lifecyclePayload("turn", "intermediate", "model-rerouted")
+  ],
+  ["item/reasoning/summaryTextDelta", reasoningPayload],
+  ["item/reasoning/textDelta", reasoningPayload],
+  ["item/reasoning/summaryPartAdded", reasoningPayload],
+  ["item/commandExecution/outputDelta", commandPayload],
+  ["command/exec/outputDelta", commandPayload],
+  ["process/outputDelta", commandPayload],
+  ["process/exited", commandPayload],
+  ["item/commandExecution/terminalInteraction", commandPayload],
+  ["item/fileChange/outputDelta", filePayload],
+  ["item/fileChange/patchUpdated", filePayload],
+  ["turn/diff/updated", filePayload],
+  ["item/mcpToolCall/progress", toolPayload],
+  ["mcpServer/startupStatus/updated", toolPayload],
+  [
+    "warning",
+    (params) => ({
+      message: stringOrNull(params.message) ?? "",
+      type: "warning"
+    })
+  ],
+  ["error", errorPayload],
+  ["thread/closed", lifecyclePayload("thread", "completed", "closed")]
+])
+
+const withTimeout = <T>(
   promise: Promise<T>,
   timeoutMs: number,
   message: string
-): Promise<T> {
-  let timer: ReturnType<typeof setTimeout>
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new AppServerTimeoutError(message)),
-      timeoutMs
-    )
-  })
+): Promise<T> => {
+  const { promise: timeout, reject } = Promise.withResolvers<never>()
+  const timer = setTimeout(
+    () => reject(new AppServerTimeoutError(message)),
+    timeoutMs
+  )
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
 }
 
-function defaultSpawner(options: {
+const defaultSpawner = (options: {
   command: string
   args: string[]
   cwd?: string
   env?: NodeJS.ProcessEnv
-}): AppServerProcess {
+}): AppServerProcess => {
   const child = spawn(options.command, options.args, {
     cwd: options.cwd,
     env: options.env,
@@ -717,187 +791,123 @@ function defaultSpawner(options: {
   }
 }
 
-class AsyncEventBuffer implements AsyncIterable<AppServerNormalizedEvent> {
-  private readonly pending: ((
-    result: IteratorResult<AppServerNormalizedEvent>
-  ) => void)[] = []
-  private readonly queue: AppServerNormalizedEvent[] = []
-  private readonly values: AppServerNormalizedEvent[] = []
-  private closed = false
-
-  get history(): readonly AppServerNormalizedEvent[] {
-    return this.values
-  }
-
-  push(event: AppServerNormalizedEvent): void {
-    if (this.closed) {
-      return
-    }
-    const waiter = this.pending.shift()
-    if (waiter) {
-      waiter({ done: false, value: event })
-    } else {
-      this.queue.push(event)
-    }
-    this.values.push(event)
-  }
-
-  close(): void {
-    if (this.closed) {
-      return
-    }
-    this.closed = true
-    while (this.pending.length > 0) {
-      this.pending.shift()?.({ done: true, value: undefined })
-    }
-  }
-
-  next(): Promise<IteratorResult<AppServerNormalizedEvent>> {
-    const value = this.queue.shift()
-    if (value) {
-      return Promise.resolve({ done: false, value })
-    }
-    if (this.closed) {
-      return Promise.resolve({ done: true, value: undefined })
-    }
-    return new Promise((resolve) => this.pending.push(resolve))
-  }
-
-  [Symbol.asyncIterator](): AsyncIterator<AppServerNormalizedEvent> {
-    return this
+const notifyObserver = (
+  listener: AppServerNormalizedEventListener,
+  event: AppServerNormalizedEvent
+): void => {
+  try {
+    listener(event)
+  } catch {
+    // Progress observers are diagnostic. They must not tear down the shared transport or sibling turns.
   }
 }
 
-type AgentExecutionState =
-  | "starting"
-  | "active"
-  | "interrupting"
-  | "completed"
-  | "failed"
-
-type AgentExecution = {
-  readonly agentId: string
-  readonly approvalPolicy: string
-  readonly completedItems: { id: string; text: string }[]
-  readonly cwd: string | undefined
-  readonly developerInstructions: string
-  readonly eventBuffer: AsyncEventBuffer
-  readonly eventListeners: Set<AppServerNormalizedEventListener>
-  readonly eventSink: AppServerNormalizedEventListener | undefined
-  readonly eventTimestamp: () => number
-  readonly effort: string | undefined
-  interruptPromise: Promise<void> | null
-  readonly itemIds: string[]
-  readonly label: string | null
-  readonly phase: string | null
-  rejectResult: (error: unknown) => void
-  readonly requestedModel: string
-  resolvedModel: string | null
-  resolveResult: (call: AppServerAgentCall) => void
-  resultPromise: Promise<AppServerAgentCall>
-  readonly schema: AppServerJSONObject | undefined
-  readonly schemaValidator: ValidateFunction | undefined
-  readonly sandbox: "read-only" | "workspace-write" | "danger-full-access"
-  settled: boolean
-  state: AgentExecutionState
-  terminalError: string | null
-  terminalStatus: string | null
-  readonly threadId: string
-  structuredOutputRetries: number
-  turnTimeout: ReturnType<typeof setTimeout> | null
-  turnId: string | null
-  turnStartedEmitted: boolean
-  usage: AppServerJSONValue | null
-  readonly workflowRunId: string
-}
-
-class AgentHandle implements AppServerAgentHandle {
-  private readonly execution: AgentExecution
-  private readonly steerCall: (
-    execution: AgentExecution,
-    input: string | readonly AppServerTextInput[],
-    expectedTurnId?: string
-  ) => Promise<AppServerSteerResult>
-  private readonly interruptCall: (execution: AgentExecution) => Promise<void>
-
-  constructor(
-    execution: AgentExecution,
-    steerCall: (
-      execution: AgentExecution,
-      input: string | readonly AppServerTextInput[],
-      expectedTurnId?: string
-    ) => Promise<AppServerSteerResult>,
-    interruptCall: (execution: AgentExecution) => Promise<void>
+const parseProtocolLine = (line: string): RecordValue => {
+  let value: unknown
+  try {
+    value = JSON.parse(line)
+  } catch (error) {
+    throw new AppServerProtocolError(
+      `App Server emitted malformed JSON: ${describeError(error)}`,
+      { cause: error }
+    )
+  }
+  if (
+    !isRecord(value) ||
+    (typeof value.method !== "string" && !Object.hasOwn(value, "id"))
   ) {
-    this.execution = execution
-    this.steerCall = steerCall
-    this.interruptCall = interruptCall
+    throw new AppServerProtocolError(
+      "App Server emitted a message without a method or request id"
+    )
   }
+  return value
+}
 
-  get workflowRunId(): string {
-    return this.execution.workflowRunId
+const developerInstructions = (
+  agentDefinition: AgentDefinition | undefined
+): string => {
+  if (agentDefinition === undefined) {
+    return SUBAGENT_DEVELOPER_INSTRUCTIONS
   }
-  get agentId(): string {
-    return this.execution.agentId
-  }
-  get label(): string | null {
-    return this.execution.label
-  }
-  get phase(): string | null {
-    return this.execution.phase
-  }
-  get requestedModel(): string {
-    return this.execution.requestedModel
-  }
-  get resolvedModel(): string {
-    return this.execution.resolvedModel ?? this.execution.requestedModel
-  }
-  get threadId(): string {
-    return this.execution.threadId
-  }
-  get turnId(): string {
-    if (this.execution.turnId === null) {
-      throw new AppServerTurnError("starting", "agent turn is not active yet")
-    }
-    return this.execution.turnId
-  }
-  get events(): AsyncIterable<AppServerNormalizedEvent> {
-    return this.execution.eventBuffer
-  }
-  get eventLog(): readonly AppServerNormalizedEvent[] {
-    return this.execution.eventBuffer.history
-  }
+  return `${SUBAGENT_DEVELOPER_INSTRUCTIONS}\n\n${agentDefinition.developerInstructions}`
+}
 
-  subscribe(listener: AppServerNormalizedEventListener): () => void {
-    for (const event of this.execution.eventBuffer.history) {
-      listener(event)
+const normalizeOutputSchema = (
+  schema: AppServerJSONObject
+): AppServerJSONObject =>
+  normalizeSchemaNode(structuredClone(schema)) as AppServerJSONObject
+
+const normalizeSchemaNode = (value: AppServerJSONValue): AppServerJSONValue => {
+  if (Array.isArray(value)) {
+    return value.map(normalizeSchemaNode)
+  }
+  if (value === null || typeof value !== "object") {
+    return value
+  }
+  const normalized = Object.fromEntries(
+    Object.entries(value).map(([key, child]) => [
+      key,
+      normalizeSchemaNode(child)
+    ])
+  )
+  if (value.type === "object" || Object.hasOwn(value, "properties")) {
+    normalized.additionalProperties = false
+  }
+  return normalized
+}
+
+const sandboxPolicyFor = (
+  sandbox: "read-only" | "workspace-write" | "danger-full-access",
+  cwd: string | undefined
+): AppServerJSONObject => {
+  switch (sandbox) {
+    case "read-only": {
+      return { networkAccess: false, type: "readOnly" }
     }
-    if (
-      this.execution.state === "completed" ||
-      this.execution.state === "failed"
-    ) {
-      return () => {
-        /* empty */
+    case "workspace-write": {
+      return {
+        excludeSlashTmp: true,
+        excludeTmpdirEnvVar: true,
+        networkAccess: false,
+        type: "workspaceWrite",
+        writableRoots: cwd === undefined ? [] : [cwd]
       }
     }
-    this.execution.eventListeners.add(listener)
-    return () => this.execution.eventListeners.delete(listener)
+    case "danger-full-access": {
+      return { type: "dangerFullAccess" }
+    }
+    default: {
+      throw new TypeError(`unsupported sandbox policy: ${sandbox}`)
+    }
   }
+}
 
-  steer(
-    input: string | readonly AppServerTextInput[],
-    expectedTurnId?: string
-  ): Promise<AppServerSteerResult> {
-    return this.steerCall(this.execution, input, expectedTurnId)
+const parseAndValidateStructuredResult = (
+  text: string,
+  validator: ValidateFunction
+): AppServerJSONValue => {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch (error) {
+    throw new AppServerResultError(
+      "authoritative structured agent text was not valid JSON",
+      { cause: error }
+    )
   }
-
-  interrupt(): Promise<void> {
-    return this.interruptCall(this.execution)
+  if (!validator(value)) {
+    const details =
+      validator.errors
+        ?.map(
+          (error) =>
+            `${error.instancePath || "/"} ${error.message ?? "failed validation"}`
+        )
+        .join(", ") ?? "unknown schema error"
+    throw new AppServerResultError(
+      `authoritative structured agent result failed schema validation: ${details}`
+    )
   }
-
-  result(): Promise<AppServerAgentCall> {
-    return this.execution.resultPromise
-  }
+  return value as AppServerJSONValue
 }
 
 export class AppServerClient {
@@ -922,7 +932,7 @@ export class AppServerClient {
     "starting"
   private failure: AppServerError | null = null
   private readonly exitPromise: Promise<void>
-  private resolveExit!: () => void
+  private readonly resolveExit: () => void
   private initialized: boolean
   private discoveredModelList: AppServerModel[] = []
   private discoveredModelPages = 0
@@ -942,9 +952,9 @@ export class AppServerClient {
     this.threadStartTimeoutMs = options.threadStartTimeoutMs ?? 120_000
     this.turnTimeoutMs = options.turnTimeoutMs ?? 120_000
     this.shutdownTimeoutMs = options.shutdownTimeoutMs ?? 500
-    this.exitPromise = new Promise((resolve) => {
-      this.resolveExit = resolve
-    })
+    const exit = Promise.withResolvers<undefined>()
+    this.exitPromise = exit.promise
+    this.resolveExit = () => exit.resolve(undefined)
   }
 
   static async connect(
@@ -961,18 +971,7 @@ export class AppServerClient {
     })
     const client = new AppServerClient(process, options)
     client.installProcessHandlers()
-    client
-      .readOutput()
-      .catch((error: unknown) =>
-        client.failConnection(
-          error instanceof AppServerError
-            ? error
-            : new AppServerProcessError(
-                `failed reading App Server stdout: ${describeError(error)}`,
-                { cause: error }
-              )
-        )
-      )
+    client.pumpOutput()
     try {
       const initializeResult = await client.initialize()
       ;(
@@ -1063,18 +1062,21 @@ export class AppServerClient {
     const id = this.nextRequestId
     this.nextRequestId += 1
     const request = { id, method, ...(params === undefined ? {} : { params }) }
-    const pending = new Promise<unknown>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id)
-        this.rememberTimedOutRequestId(id)
-        reject(
-          new AppServerTimeoutError(
-            `${method} request ${id} timed out after ${timeoutMs}ms`
-          )
+    const {
+      promise: pending,
+      reject,
+      resolve
+    } = Promise.withResolvers<unknown>()
+    const timer = setTimeout(() => {
+      this.pending.delete(id)
+      this.rememberTimedOutRequestId(id)
+      reject(
+        new AppServerTimeoutError(
+          `${method} request ${id} timed out after ${timeoutMs}ms`
         )
-      }, timeoutMs)
-      this.pending.set(id, { method, reject, resolve, timer })
-    })
+      )
+    }, timeoutMs)
+    this.pending.set(id, { method, reject, resolve, timer })
 
     try {
       await this.writeMessage(request)
@@ -1352,12 +1354,10 @@ export class AppServerClient {
       usage: null,
       workflowRunId
     }
-    execution.resultPromise = new Promise<AppServerAgentCall>(
-      (resolve, reject) => {
-        execution.resolveResult = resolve
-        execution.rejectResult = reject
-      }
-    )
+    const result = Promise.withResolvers<AppServerAgentCall>()
+    execution.resultPromise = result.promise
+    execution.resolveResult = result.resolve
+    execution.rejectResult = result.reject
     // Startup can fail or be canceled before a caller receives the handle.
     // Observe eager failures while preserving the original promise for result().
     execution.resultPromise.catch(() => {
@@ -1424,13 +1424,15 @@ export class AppServerClient {
       this.lastAgentAttempt.turnId = execution.turnId
       this.lastAgentAttempt.terminalStatus = null
     }
-    execution.turnTimeout = setTimeout(() => {
+    execution.turnTimeout = setTimeout(async () => {
       const error = new AppServerTimeoutError(
         `turn ${execution.turnId} timed out after ${this.turnTimeoutMs}ms`
       )
-      this.interruptTimedOutTurn(execution).finally(() =>
+      try {
+        await this.interruptTimedOutTurn(execution)
+      } finally {
         this.failAgent(execution, error)
-      )
+      }
     }, this.turnTimeoutMs)
   }
 
@@ -1464,7 +1466,8 @@ export class AppServerClient {
     prompt: string,
     options: AppServerAgentOptions = {}
   ): Promise<AppServerJSONValue> {
-    return (await this.callAgent(prompt, options)).result
+    const call = await this.callAgent(prompt, options)
+    return call.result
   }
 
   private async steerAgent(
@@ -1547,29 +1550,31 @@ export class AppServerClient {
     const { turnId } = execution
     execution.state = "interrupting"
     execution.interruptPromise = (async () => {
-      readTurnInterruptResult(
-        await this.request("turn/interrupt", {
-          threadId: execution.threadId,
-          turnId
-        })
-      )
-      if (execution.terminalStatus === null) {
-        this.emitEvent(execution, "turn/interrupt", {
-          item: null,
-          itemType: null,
-          lifecycle: "intermediate",
-          status: "interrupt-requested",
-          subject: "turn",
-          type: "lifecycle"
-        })
+      try {
+        readTurnInterruptResult(
+          await this.request("turn/interrupt", {
+            threadId: execution.threadId,
+            turnId
+          })
+        )
+        if (execution.terminalStatus === null) {
+          this.emitEvent(execution, "turn/interrupt", {
+            item: null,
+            itemType: null,
+            lifecycle: "intermediate",
+            status: "interrupt-requested",
+            subject: "turn",
+            type: "lifecycle"
+          })
+        }
+      } catch (error) {
+        if (execution.state === "interrupting") {
+          execution.state = "active"
+        }
+        execution.interruptPromise = null
+        throw error
       }
-    })().catch((error: unknown) => {
-      if (execution.state === "interrupting") {
-        execution.state = "active"
-      }
-      execution.interruptPromise = null
-      throw error
-    })
+    })()
     return execution.interruptPromise
   }
 
@@ -1684,9 +1689,18 @@ export class AppServerClient {
     }
     execution.structuredOutputRetries += 1
     const prompt = `Your previous reply was not valid against the required JSON schema. Errors: ${details}. Reply with ONLY the corrected JSON object — no prose, no fences.`
-    this.startExecutionTurn(execution, prompt).catch((error: unknown) =>
+    this.restartExecutionTurn(execution, prompt)
+  }
+
+  private async restartExecutionTurn(
+    execution: AgentExecution,
+    prompt: string
+  ): Promise<void> {
+    try {
+      await this.startExecutionTurn(execution, prompt)
+    } catch (error) {
       this.failAgent(execution, error)
-    )
+    }
   }
 
   private failAgent(execution: AgentExecution, error: unknown): void {
@@ -1739,24 +1753,13 @@ export class AppServerClient {
     } as AppServerNormalizedEvent
     execution.eventBuffer.push(event)
     for (const listener of execution.eventListeners) {
-      this.notifyObserver(listener, event)
+      notifyObserver(listener, event)
     }
     if (execution.eventSink) {
-      this.notifyObserver(execution.eventSink, event)
+      notifyObserver(execution.eventSink, event)
     }
     for (const listener of this.normalizedListeners) {
-      this.notifyObserver(listener, event)
-    }
-  }
-
-  private notifyObserver(
-    listener: AppServerNormalizedEventListener,
-    event: AppServerNormalizedEvent
-  ): void {
-    try {
-      listener(event)
-    } catch {
-      // Progress observers are diagnostic. They must not tear down the shared transport or sibling turns.
+      notifyObserver(listener, event)
     }
   }
 
@@ -1898,14 +1901,29 @@ export class AppServerClient {
     const line = `${JSON.stringify(message)}\n`
     let result = await this.process.stdin.write(line)
     if (result === false) {
+      const drained = Promise.withResolvers<undefined>()
+      this.process.stdin.once("drain", () => drained.resolve(undefined))
       await withTimeout(
-        new Promise<void>((resolve) => {
-          this.process.stdin.once("drain", resolve)
-        }),
+        drained.promise,
         this.requestTimeoutMs,
         "timed out waiting for App Server stdin backpressure"
       )
       result = true
+    }
+  }
+
+  private async pumpOutput(): Promise<void> {
+    try {
+      await this.readOutput()
+    } catch (error) {
+      this.failConnection(
+        error instanceof AppServerError
+          ? error
+          : new AppServerProcessError(
+              `failed reading App Server stdout: ${describeError(error)}`,
+              { cause: error }
+            )
+      )
     }
   }
 
@@ -1961,7 +1979,7 @@ export class AppServerClient {
   }
 
   private dispatchLine(line: string): void {
-    const value = this.parseProtocolLine(line)
+    const value = parseProtocolLine(line)
     if (Object.hasOwn(value, "id")) {
       if (typeof value.method === "string") {
         this.dispatchServerRequest(value)
@@ -1992,15 +2010,23 @@ export class AppServerClient {
         "App Server request id must be a string or safe integer"
       )
     }
-    const method = value.method as string
-    this.writeMessage({
-      error: {
-        code: -32_601,
-        message: `method not supported by gpt-workflow client: ${method}`
-      },
-      id: value.id,
-      jsonrpc: "2.0"
-    }).catch((error: unknown) =>
+    this.rejectServerRequest(value.id, value.method as string)
+  }
+
+  private async rejectServerRequest(
+    id: string | number,
+    method: string
+  ): Promise<void> {
+    try {
+      await this.writeMessage({
+        error: {
+          code: -32_601,
+          message: `method not supported by gpt-workflow client: ${method}`
+        },
+        id,
+        jsonrpc: "2.0"
+      })
+    } catch (error) {
       this.failConnection(
         error instanceof AppServerError
           ? error
@@ -2009,28 +2035,7 @@ export class AppServerClient {
               { cause: error }
             )
       )
-    )
-  }
-
-  private parseProtocolLine(line: string): RecordValue {
-    let value: unknown
-    try {
-      value = JSON.parse(line)
-    } catch (error) {
-      throw new AppServerProtocolError(
-        `App Server emitted malformed JSON: ${describeError(error)}`,
-        { cause: error }
-      )
     }
-    if (
-      !isRecord(value) ||
-      (typeof value.method !== "string" && !Object.hasOwn(value, "id"))
-    ) {
-      throw new AppServerProtocolError(
-        "App Server emitted a message without a method or request id"
-      )
-    }
-    return value
   }
 
   private dispatchResponse(value: RecordValue): void {
@@ -2093,10 +2098,9 @@ export class AppServerClient {
     const params = recordOrEmpty(notification.params)
     switch (notification.method) {
       case "turn/started": {
-        if (ids.turnId === null) {
-          return
+        if (ids.turnId !== null) {
+          execution.turnId = ids.turnId
         }
-        execution.turnId = ids.turnId
         return
       }
       case "turn/completed": {
@@ -2108,41 +2112,8 @@ export class AppServerClient {
         this.routeItemLifecycle(execution, notification, params)
         return
       }
-      case "item/agentMessage/delta": {
-        this.emitEvent(
-          execution,
-          notification.method,
-          { delta: stringOrNull(params.delta) ?? "", type: "message-delta" },
-          ids
-        )
-        return
-      }
-      case "item/plan/delta": {
-        this.emitEvent(
-          execution,
-          notification.method,
-          {
-            delta: stringOrNull(params.delta),
-            explanation: null,
-            plan: null,
-            type: "plan"
-          },
-          ids
-        )
-        return
-      }
-      case "turn/plan/updated": {
-        this.emitEvent(
-          execution,
-          notification.method,
-          {
-            delta: null,
-            explanation: stringOrNull(params.explanation),
-            plan: asJSONValue(params.plan),
-            type: "plan"
-          },
-          ids
-        )
+      case "thread/tokenUsage/updated": {
+        this.routeTokenUsage(execution, params, ids)
         return
       }
       case "model/rerouted": {
@@ -2150,144 +2121,39 @@ export class AppServerClient {
         if (resolvedModel !== null) {
           execution.resolvedModel = resolvedModel
         }
-        this.emitEvent(
-          execution,
-          notification.method,
-          {
-            item: null,
-            itemType: null,
-            lifecycle: "intermediate",
-            status: "model-rerouted",
-            subject: "turn",
-            type: "lifecycle"
-          },
-          ids
-        )
-        return
-      }
-      case "item/reasoning/summaryTextDelta":
-      case "item/reasoning/textDelta":
-      case "item/reasoning/summaryPartAdded": {
-        this.emitEvent(
-          execution,
-          notification.method,
-          {
-            delta: stringOrNull(params.delta),
-            index: numberOrNull(params.summaryIndex ?? params.contentIndex),
-            reasoningKind: reasoningKind(notification.method),
-            type: "reasoning"
-          },
-          ids
-        )
-        return
-      }
-      case "item/commandExecution/outputDelta":
-      case "command/exec/outputDelta":
-      case "process/outputDelta":
-      case "process/exited":
-      case "item/commandExecution/terminalInteraction": {
-        this.emitEvent(
-          execution,
-          notification.method,
-          commandEventPayload(notification.method, params),
-          ids
-        )
-        return
-      }
-      case "item/fileChange/outputDelta":
-      case "item/fileChange/patchUpdated":
-      case "turn/diff/updated": {
-        this.emitEvent(
-          execution,
-          notification.method,
-          {
-            changes: asJSONValue(params.changes),
-            delta: stringOrNull(params.delta) ?? stringOrNull(params.diff),
-            fileKind: fileEventKind(notification.method),
-            type: "file"
-          },
-          ids
-        )
-        return
-      }
-      case "item/mcpToolCall/progress":
-      case "mcpServer/startupStatus/updated": {
-        this.emitEvent(
-          execution,
-          notification.method,
-          {
-            data: asJSONValue(params),
-            message:
-              stringOrNull(params.message) ?? stringOrNull(params.status),
-            toolKind:
-              notification.method === "item/mcpToolCall/progress"
-                ? "mcp-progress"
-                : "mcp-server",
-            type: "tool"
-          },
-          ids
-        )
-        return
-      }
-      case "thread/tokenUsage/updated": {
-        const usage = asJSONValue(params.tokenUsage) ?? {}
-        execution.usage = usage
-        if (this.lastAgentAttempt?.threadId === execution.threadId) {
-          this.lastAgentAttempt.usage = usage
-        }
-        this.emitEvent(
-          execution,
-          notification.method,
-          { type: "usage", usage },
-          ids
-        )
-        return
-      }
-      case "warning": {
-        this.emitEvent(
-          execution,
-          notification.method,
-          { message: stringOrNull(params.message) ?? "", type: "warning" },
-          ids
-        )
-        return
-      }
-      case "error": {
-        const error = isRecord(params.error)
-          ? stringOrNull(params.error.message)
-          : null
-        this.emitEvent(
-          execution,
-          notification.method,
-          {
-            message: error ?? "App Server reported an error",
-            type: "error",
-            willRetry: booleanOrNull(params.willRetry)
-          },
-          ids
-        )
-        return
-      }
-      case "thread/closed": {
-        this.emitEvent(
-          execution,
-          notification.method,
-          {
-            item: null,
-            itemType: null,
-            lifecycle: "completed",
-            status: "closed",
-            subject: "thread",
-            type: "lifecycle"
-          },
-          ids
-        )
-        return
+        break
       }
       default: {
-        return
+        break
       }
     }
+    const buildPayload = NOTIFICATION_EVENT_PAYLOADS.get(notification.method)
+    if (buildPayload !== undefined) {
+      this.emitEvent(
+        execution,
+        notification.method,
+        buildPayload(params, notification.method),
+        ids
+      )
+    }
+  }
+
+  private routeTokenUsage(
+    execution: AgentExecution,
+    params: RecordValue,
+    ids: NotificationIds
+  ): void {
+    const usage = asJSONValue(params.tokenUsage) ?? {}
+    execution.usage = usage
+    if (this.lastAgentAttempt?.threadId === execution.threadId) {
+      this.lastAgentAttempt.usage = usage
+    }
+    this.emitEvent(
+      execution,
+      "thread/tokenUsage/updated",
+      { type: "usage", usage },
+      ids
+    )
   }
 
   private rememberUsageNotification(notification: AppServerNotification): void {
@@ -2303,7 +2169,7 @@ export class AppServerClient {
 
   private activeNotificationContext(params: unknown): {
     execution: AgentExecution
-    ids: ReturnType<typeof notificationIds>
+    ids: NotificationIds
   } | null {
     const ids = notificationIds(params)
     if (ids.threadId === null) {
@@ -2467,92 +2333,4 @@ export class AppServerClient {
     }
     this.resolveExit()
   }
-}
-
-function developerInstructions(
-  agentDefinition: AgentDefinition | undefined
-): string {
-  if (agentDefinition === undefined) {
-    return SUBAGENT_DEVELOPER_INSTRUCTIONS
-  }
-  return `${SUBAGENT_DEVELOPER_INSTRUCTIONS}\n\n${agentDefinition.developerInstructions}`
-}
-
-function normalizeOutputSchema(
-  schema: AppServerJSONObject
-): AppServerJSONObject {
-  return normalizeSchemaNode(structuredClone(schema)) as AppServerJSONObject
-}
-
-function normalizeSchemaNode(value: AppServerJSONValue): AppServerJSONValue {
-  if (Array.isArray(value)) {
-    return value.map(normalizeSchemaNode)
-  }
-  if (value === null || typeof value !== "object") {
-    return value
-  }
-  const normalized = Object.fromEntries(
-    Object.entries(value).map(([key, child]) => [
-      key,
-      normalizeSchemaNode(child)
-    ])
-  )
-  if (value.type === "object" || Object.hasOwn(value, "properties")) {
-    normalized.additionalProperties = false
-  }
-  return normalized
-}
-
-function sandboxPolicyFor(
-  sandbox: "read-only" | "workspace-write" | "danger-full-access",
-  cwd: string | undefined
-): AppServerJSONObject {
-  switch (sandbox) {
-    case "read-only": {
-      return { networkAccess: false, type: "readOnly" }
-    }
-    case "workspace-write": {
-      return {
-        excludeSlashTmp: true,
-        excludeTmpdirEnvVar: true,
-        networkAccess: false,
-        type: "workspaceWrite",
-        writableRoots: cwd === undefined ? [] : [cwd]
-      }
-    }
-    case "danger-full-access": {
-      return { type: "dangerFullAccess" }
-    }
-    default: {
-      throw new TypeError(`unsupported sandbox policy: ${sandbox}`)
-    }
-  }
-}
-
-function parseAndValidateStructuredResult(
-  text: string,
-  validator: ValidateFunction
-): AppServerJSONValue {
-  let value: unknown
-  try {
-    value = JSON.parse(text)
-  } catch (error) {
-    throw new AppServerResultError(
-      "authoritative structured agent text was not valid JSON",
-      { cause: error }
-    )
-  }
-  if (!validator(value)) {
-    const details =
-      validator.errors
-        ?.map(
-          (error) =>
-            `${error.instancePath || "/"} ${error.message ?? "failed validation"}`
-        )
-        .join(", ") ?? "unknown schema error"
-    throw new AppServerResultError(
-      `authoritative structured agent result failed schema validation: ${details}`
-    )
-  }
-  return value as AppServerJSONValue
 }
