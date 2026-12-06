@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import path from "node:path"
 
 import {
   buildInvocationMatrix,
@@ -133,14 +133,15 @@ test("rejects final-only event streams", () => {
   expect(complete.ok).toBe(true)
 })
 
+const execution = (
+  nonces: { a: string; b: string; c: string },
+  usage: Record<string, unknown>
+) => ({
+  result: { nonces, passed: true, suite: "parity-12-resume" },
+  usage
+})
+
 test("rejects a per-prompt resume cache that incorrectly reuses C after B changes", () => {
-  const execution = (
-    nonces: { a: string; b: string; c: string },
-    usage: Record<string, unknown>
-  ) => ({
-    result: { nonces, passed: true, suite: "parity-12-resume" },
-    usage
-  })
   const r1 = execution(
     { a: "aaaaaaaaaaaaaaaa", b: "bbbbbbbbbbbbbbbb", c: "cccccccccccccccc" },
     {
@@ -210,9 +211,9 @@ test("matrix validator catches pending, skipped, unvisited, and incomplete work"
 })
 
 test("artifact events use an allowlist and redact credential-shaped text", async () => {
-  const root = await mkdtemp(join(tmpdir(), "gpt-workflow-artifacts-"))
+  const root = await mkdtemp(path.join(tmpdir(), "gpt-workflow-artifacts-"))
   try {
-    process.env.CODEX_HOME = join(root, "codex-home")
+    process.env.CODEX_HOME = path.join(root, "codex-home")
     const writer = new VerificationArtifactWriter("run", root)
     expect(writer.directory).toBe(
       workflowRunDirectory(root, "verification", "run")
@@ -252,19 +253,19 @@ test("secret scanner recognizes major credential families", () => {
 })
 
 test("browser-proof hash binds R15 to the exact report", async () => {
-  const root = await mkdtemp(join(tmpdir(), "gpt-workflow-browser-proof-"))
+  const root = await mkdtemp(path.join(tmpdir(), "gpt-workflow-browser-proof-"))
   const runId = "phase6-proof"
-  process.env.CODEX_HOME = join(root, "codex-home")
+  process.env.CODEX_HOME = path.join(root, "codex-home")
   const runDirectory = workflowRunDirectory(root, "verification", runId)
-  const reportPath = join(runDirectory, "report.json")
-  const proofPath = join(root, "browser-proof.json")
+  const reportPath = path.join(runDirectory, "report.json")
+  const proofPath = path.join(root, "browser-proof.json")
   try {
     await mkdir(runDirectory, { recursive: true })
     await writeFile(reportPath, '{"verifierRunId":"phase6-proof"}\n')
     const proof = {
       checkedAt: "2026-07-12T00:00:00.000Z",
       claims: ["report facts match"],
-      reportPath: resolve(reportPath),
+      reportPath: path.resolve(reportPath),
       reportSha256: await sha256File(reportPath),
       schemaVersion: 1,
       type: "gpt-workflow-browser-proof",

@@ -8,7 +8,7 @@ import {
   writeFile
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import path from "node:path"
 import { pathToFileURL } from "node:url"
 
 import type { AppServerClient } from "../src/app-server.js"
@@ -101,9 +101,9 @@ test.each([
   "resume rejects $name history before workflow or agent execution",
   async ({ source, line }) => {
     const directory = await mkdtemp(
-      join(tmpdir(), "gpt-workflow-invalid-journal-")
+      path.join(tmpdir(), "gpt-workflow-invalid-journal-")
     )
-    const path = join(directory, "journal.jsonl")
+    const journalPath = path.join(directory, "journal.jsonl")
     const events: unknown[] = []
     let agentStarts = 0
     const appServer = {
@@ -114,7 +114,7 @@ test.each([
     } as unknown as AppServerClient
     try {
       if (source !== null) {
-        await writeFile(path, source)
+        await writeFile(journalPath, source)
       }
       let failure: unknown
       try {
@@ -133,14 +133,16 @@ test.each([
       expect(events).toEqual([])
       expect(agentStarts).toBe(0)
       expect(failure).toBeInstanceOf(Error)
-      expect((failure as Error).message).toContain(path)
+      expect((failure as Error).message).toContain(journalPath)
       if (line !== null) {
         expect((failure as Error).message).toContain(`line ${line}`)
       }
       if (source === null) {
-        await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" })
+        await expect(readFile(journalPath)).rejects.toMatchObject({
+          code: "ENOENT"
+        })
       } else {
-        expect(await readFile(path)).toEqual(Buffer.from(source))
+        expect(await readFile(journalPath)).toEqual(Buffer.from(source))
       }
     } finally {
       await rm(directory, { force: true, recursive: true })
@@ -149,8 +151,10 @@ test.each([
 )
 
 test("fresh runs create empty journals that agentless runs can resume", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "gpt-workflow-empty-journal-"))
-  const runDirectory = join(directory, "run")
+  const directory = await mkdtemp(
+    path.join(tmpdir(), "gpt-workflow-empty-journal-")
+  )
+  const runDirectory = path.join(directory, "run")
   const source =
     "export const meta = { name: 'empty', description: 'Empty journal probe' }\nreturn true"
   try {
@@ -164,21 +168,23 @@ test("fresh runs create empty journals that agentless runs can resume", async ()
     })
     expect(fresh.result).toBe(true)
     expect(resumed.result).toBe(true)
-    expect(await readFile(join(runDirectory, "journal.jsonl"), "utf-8")).toBe(
-      ""
-    )
+    expect(
+      await readFile(path.join(runDirectory, "journal.jsonl"), "utf-8")
+    ).toBe("")
   } finally {
     await rm(directory, { force: true, recursive: true })
   }
 })
 
 test("valid v2 journal keys remain cache misses on resume", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "gpt-workflow-v2-journal-"))
-  const path = join(directory, "journal.jsonl")
+  const directory = await mkdtemp(
+    path.join(tmpdir(), "gpt-workflow-v2-journal-")
+  )
+  const journalPath = path.join(directory, "journal.jsonl")
   const history = completedJournal.replaceAll("v3:", "v2:")
   let liveCalls = 0
   try {
-    await writeFile(path, history)
+    await writeFile(journalPath, history)
     const execution = await runWorkflowScript(
       "export const meta = { name: 'legacy', description: 'Legacy journal key probe' }\nreturn await agent('work')",
       {
@@ -196,19 +202,22 @@ test("valid v2 journal keys remain cache misses on resume", async () => {
       liveAgentCount: 1,
       replayedAgentCount: 0
     })
-    expect((await readFile(path, "utf-8")).startsWith(history)).toBe(true)
+    const journal = await readFile(journalPath, "utf-8")
+    expect(journal.startsWith(history)).toBe(true)
   } finally {
     await rm(directory, { force: true, recursive: true })
   }
 })
 
 test("live library runs default to the Codex workflow run directory", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "gpt-workflow-default-run-"))
+  const directory = await mkdtemp(
+    path.join(tmpdir(), "gpt-workflow-default-run-")
+  )
   const canonicalDirectory = await realpath(directory)
-  const projectDirectory = join(canonicalDirectory, "project")
+  const projectDirectory = path.join(canonicalDirectory, "project")
   await mkdir(projectDirectory)
-  const codexHome = join(canonicalDirectory, "codex-home")
-  const expectedRunDirectory = join(
+  const codexHome = path.join(canonicalDirectory, "codex-home")
+  const expectedRunDirectory = path.join(
     codexHome,
     "projects",
     encodeProjectPath(projectDirectory),
@@ -218,7 +227,7 @@ test("live library runs default to the Codex workflow run directory", async () =
     "workflow-default"
   )
   const entrypoint = pathToFileURL(
-    join(import.meta.dir, "..", "src", "index.ts")
+    path.join(import.meta.dir, "..", "src", "index.ts")
   ).href
   const probe = `
     import { runWorkflowScript } from ${JSON.stringify(entrypoint)}
@@ -245,9 +254,9 @@ test("live library runs default to the Codex workflow run directory", async () =
     ])
     expect(stderr).toBe("")
     expect(exitCode).toBe(0)
-    expect(stdout.trim()).toBe(join(expectedRunDirectory, "journal.jsonl"))
+    expect(stdout.trim()).toBe(path.join(expectedRunDirectory, "journal.jsonl"))
     expect(
-      await readFile(join(expectedRunDirectory, "journal.jsonl"), "utf-8")
+      await readFile(path.join(expectedRunDirectory, "journal.jsonl"), "utf-8")
     ).toBe("")
   } finally {
     await rm(directory, { force: true, recursive: true })
@@ -255,14 +264,16 @@ test("live library runs default to the Codex workflow run directory", async () =
 })
 
 test("explicit resume directories must already exist", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "gpt-workflow-resume-run-"))
+  const directory = await mkdtemp(
+    path.join(tmpdir(), "gpt-workflow-resume-run-")
+  )
   const source =
     "export const meta = { name: 'resume-run', description: 'resume path probe' }\nreturn true"
   try {
     await expect(
       runWorkflowScript(source, {
         resumeFromRunId: "missing-run",
-        runDirectory: join(directory, "missing-run")
+        runDirectory: path.join(directory, "missing-run")
       })
     ).rejects.toThrow("run not found: missing-run")
   } finally {
