@@ -178,23 +178,27 @@ export type VerificationReport = {
   versions: Record<string, VerificationJSON>
 }
 
+// Case-insensitive redaction patterns stay non-Unicode: with both i and u,
+// U+017F matches s and U+212A matches k, which would change what is redacted.
+/* oxlint-disable require-unicode-regexp */
 const SENSITIVE_KEY =
-  /(?:authorization|api[-_]?key|access[-_]?token|cookie|password|secret|environment|credential)/iu
+  /(?:authorization|api[-_]?key|access[-_]?token|cookie|password|secret|environment|credential)/i
 const SECRET_PATTERNS = [
-  /bearer\s+[a-z0-9._~+/=-]{8,}/giu,
-  /\b(?:sk|rk)-[a-z0-9_-]{12,}\b/giu,
-  /\bghp_[a-z0-9_]{12,}\b/giu,
-  /\bgithub_pat_[a-z0-9_]{12,}\b/giu,
-  /\bxox[baprs]-[a-z0-9_-]{12,}\b/giu,
+  /bearer\s+[a-z0-9._~+/=-]{8,}/gi,
+  /\b(?:sk|rk)-[a-z0-9_-]{12,}\b/gi,
+  /\bghp_[a-z0-9_]{12,}\b/gi,
+  /\bgithub_pat_[a-z0-9_]{12,}\b/gi,
+  /\bxox[baprs]-[a-z0-9_-]{12,}\b/gi,
   /\bAKIA[0-9A-Z]{16}\b/gu,
-  /\beyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\b/giu,
+  /\beyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\b/gi,
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/gu,
-  /(?:cookie|set-cookie)\s*[:=]\s*[^\s,;]+/giu,
-  /(?:api[_-]?key|access[_-]?token|authorization|password|secret)\s*[:=]\s*["']?[^\s,"'}]+/giu,
+  /(?:cookie|set-cookie)\s*[:=]\s*[^\s,;]+/gi,
+  /(?:api[_-]?key|access[_-]?token|authorization|password|secret)\s*[:=]\s*["']?[^\s,"'}]+/gi,
   /(?:OPENAI|ANTHROPIC|CODEX)_[A-Z0-9_]*KEY\s*=\s*[^\s]+/gu
 ]
-const BEARER_PREFIX = /^bearer\s/iu
-const SENSITIVE_EXACT_KEY = /^(?:token|env)$/iu
+const BEARER_PREFIX = /^bearer\s/i
+const SENSITIVE_EXACT_KEY = /^(?:token|env)$/i
+/* oxlint-enable require-unicode-regexp */
 const SECRET_KEY_PREFIX = /^(?<prefix>.*?[:=]\s*)["']?/iu
 const JAVASCRIPT_EXTENSION = /\.js$/u
 const PARITY_ID = /^parity-(?<id>\d+[a-z]?)-/u

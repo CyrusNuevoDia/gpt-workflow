@@ -27,9 +27,13 @@ export { AppServerResultError } from "./app-server-result-error.js"
 export { AppServerTimeoutError } from "./app-server-timeout-error.js"
 export { AppServerTurnError } from "./app-server-turn-error.js"
 
+// Case-insensitive redaction patterns stay non-Unicode: with both i and u,
+// U+017F matches s and U+212A matches k, which would change what is redacted.
+/* oxlint-disable require-unicode-regexp */
 const SENSITIVE_EVENT_KEY =
-  /(?:authorization|api[-_]?key|access[-_]?token|cookie|password|secret|environment)/iu
-const SENSITIVE_EVENT_EXACT_KEY = /^(?:token|env)$/iu
+  /(?:authorization|api[-_]?key|access[-_]?token|cookie|password|secret|environment)/i
+const SENSITIVE_EVENT_EXACT_KEY = /^(?:token|env)$/i
+/* oxlint-enable require-unicode-regexp */
 const TRAILING_CARRIAGE_RETURN = /\r$/u
 const SUBAGENT_DEVELOPER_INSTRUCTIONS =
   "You are a subagent inside a deterministic workflow program. Your final message is consumed verbatim as a return value by the orchestrating program; it is never shown to a human. Return only the requested data — no preamble, no commentary, and no markdown fences unless the prompt asks for them."
