@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import path from "node:path"
 
 import { REQUIRED_APP_SERVER_MODELS } from "../src/app-server.js"
 import { runCLI } from "../src/cli.js"
@@ -29,8 +29,120 @@ type RecordLine = {
   type: string
 }
 
+const execution = (runDirectoryPath: string): WorkflowExecution => ({
+  agentEvents: [],
+  events: [],
+  failures: [],
+  journalPath: path.join(runDirectoryPath, "journal.jsonl"),
+  meta: { description: "CLI test", name: "cli-test" },
+  result: { answer: 42 },
+  usage: {
+    agentCount: 0,
+    liveAgentCount: 0,
+    modelUsage: {},
+    peakConcurrentAgents: 0,
+    replayedAgentCount: 0,
+    subagentTokens: 0
+  },
+  workflowRunId: "workflow-test"
+})
+
+const agentEvents = (): Record<string, unknown>[] => {
+  const base = {
+    agentId: "agent-1",
+    itemId: null,
+    label: "worker",
+    method: "test/event",
+    phase: "Build",
+    requestedModel: "requested-model",
+    resolvedModel: "resolved-model",
+    sequence: 1,
+    threadId: "thread-1",
+    timestamp: 1,
+    turnId: "turn-1",
+    workflowRunId: "workflow-test"
+  }
+  return [
+    {
+      ...base,
+      item: null,
+      itemType: null,
+      lifecycle: "started",
+      status: "started",
+      subject: "thread",
+      type: "lifecycle"
+    },
+    { ...base, delta: "discard", type: "message-delta" },
+    { ...base, delta: "discard", explanation: null, plan: null, type: "plan" },
+    {
+      ...base,
+      delta: "discard",
+      index: 0,
+      reasoningKind: "text",
+      type: "reasoning"
+    },
+    {
+      ...base,
+      capReached: false,
+      commandKind: "output-delta",
+      data: null,
+      delta: "discard",
+      processId: "1",
+      stream: "stdout",
+      type: "command"
+    },
+    {
+      ...base,
+      changes: null,
+      delta: "discard",
+      fileKind: "output-delta",
+      type: "file"
+    },
+    {
+      ...base,
+      data: null,
+      message: "discard",
+      toolKind: "mcp-progress",
+      type: "tool"
+    },
+    { ...base, item: null, lifecycle: "started", type: "collaboration" },
+    { ...base, type: "usage", usage: { total: { totalTokens: 9 } } },
+    { ...base, message: "careful", type: "warning" },
+    { ...base, message: "retrying", type: "error", willRetry: true },
+    {
+      ...base,
+      error: null,
+      lifecycle: "completed",
+      status: "completed",
+      type: "terminal",
+      usage: { total: { totalTokens: 9 } }
+    }
+  ]
+}
+
+const parseOutput = (output: string[]): RecordLine[] =>
+  output.flatMap((chunk) =>
+    chunk
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as RecordLine)
+  )
+
+const makeTemporaryDirectory = async (): Promise<string> => {
+  const directory = await mkdtemp(path.join(tmpdir(), "gpt-workflow-cli-"))
+  directories.push(directory)
+  return directory
+}
+
+const runDirectory = (cwd: string, runId: string): string =>
+  workflowRunDirectory(cwd, "source-workflow", runId)
+
 beforeEach(async () => {
-  process.env.CODEX_HOME = join(await makeTemporaryDirectory(), "codex-home")
+  process.env.CODEX_HOME = path.join(
+    await makeTemporaryDirectory(),
+    "codex-home"
+  )
 })
 
 afterEach(async () => {
@@ -81,7 +193,7 @@ describe("run", () => {
           options.onWorkflowEvent?.({
             depth: 0,
             event: { detail: null, title: "Build", type: "phase" },
-            fileName: join(cwd, "workflow.js")
+            fileName: path.join(cwd, "workflow.js")
           })
           for (const event of agentEvents()) {
             options.onAgentEvent?.(event as never)
@@ -110,19 +222,16 @@ describe("run", () => {
     })
     expect(receivedOptions).toMatchObject({
       cwd,
-      fileName: join(cwd, "workflow.js"),
+      fileName: path.join(cwd, "workflow.js"),
       runDirectory: runDirectory(cwd, "workflow-test"),
       workflowRunId: "workflow-test"
     })
 
-    const persistedLines = (
-      await readFile(
-        join(runDirectory(cwd, "workflow-test"), "events.jsonl"),
-        "utf-8"
-      )
+    const persistedEvents = await readFile(
+      path.join(runDirectory(cwd, "workflow-test"), "events.jsonl"),
+      "utf-8"
     )
-      .trim()
-      .split("\n")
+    const persistedLines = persistedEvents.trim().split("\n")
     const stdoutLines = output.map((line) => line.trim())
     const persistedTypes = persistedLines.map(
       (line) => (JSON.parse(line) as RecordLine).type
@@ -403,7 +512,10 @@ describe("run", () => {
     expect(exitCode).toBe(1)
     expect(output).toEqual([])
     expect(errors.join("")).toContain("broken.js: expected export")
-    const eventsPath = join(runDirectory(cwd, "parse-failed"), "events.jsonl")
+    const eventsPath = path.join(
+      runDirectory(cwd, "parse-failed"),
+      "events.jsonl"
+    )
     await expect(stat(eventsPath)).rejects.toMatchObject({ code: "ENOENT" })
   })
 
@@ -426,16 +538,11 @@ describe("run", () => {
       "run.failed"
     ])
     expect(errors.join("")).toBe("gpt-workflow: workflow exploded\n")
-    expect(
-      (
-        await readFile(
-          join(runDirectory(cwd, "runtime-failed"), "events.jsonl"),
-          "utf-8"
-        )
-      )
-        .trim()
-        .split("\n")
-    ).toHaveLength(2)
+    const persistedEvents = await readFile(
+      path.join(runDirectory(cwd, "runtime-failed"), "events.jsonl"),
+      "utf-8"
+    )
+    expect(persistedEvents.trim().split("\n")).toHaveLength(2)
   })
 
   test("a close failure after success still completes the run", async () => {
@@ -691,116 +798,3 @@ describe("usage validation", () => {
     }
   )
 })
-
-function execution(runDirectoryPath: string): WorkflowExecution {
-  return {
-    agentEvents: [],
-    events: [],
-    failures: [],
-    journalPath: join(runDirectoryPath, "journal.jsonl"),
-    meta: { description: "CLI test", name: "cli-test" },
-    result: { answer: 42 },
-    usage: {
-      agentCount: 0,
-      liveAgentCount: 0,
-      modelUsage: {},
-      peakConcurrentAgents: 0,
-      replayedAgentCount: 0,
-      subagentTokens: 0
-    },
-    workflowRunId: "workflow-test"
-  }
-}
-
-function agentEvents(): Record<string, unknown>[] {
-  const base = {
-    agentId: "agent-1",
-    itemId: null,
-    label: "worker",
-    method: "test/event",
-    phase: "Build",
-    requestedModel: "requested-model",
-    resolvedModel: "resolved-model",
-    sequence: 1,
-    threadId: "thread-1",
-    timestamp: 1,
-    turnId: "turn-1",
-    workflowRunId: "workflow-test"
-  }
-  return [
-    {
-      ...base,
-      item: null,
-      itemType: null,
-      lifecycle: "started",
-      status: "started",
-      subject: "thread",
-      type: "lifecycle"
-    },
-    { ...base, delta: "discard", type: "message-delta" },
-    { ...base, delta: "discard", explanation: null, plan: null, type: "plan" },
-    {
-      ...base,
-      delta: "discard",
-      index: 0,
-      reasoningKind: "text",
-      type: "reasoning"
-    },
-    {
-      ...base,
-      capReached: false,
-      commandKind: "output-delta",
-      data: null,
-      delta: "discard",
-      processId: "1",
-      stream: "stdout",
-      type: "command"
-    },
-    {
-      ...base,
-      changes: null,
-      delta: "discard",
-      fileKind: "output-delta",
-      type: "file"
-    },
-    {
-      ...base,
-      data: null,
-      message: "discard",
-      toolKind: "mcp-progress",
-      type: "tool"
-    },
-    { ...base, item: null, lifecycle: "started", type: "collaboration" },
-    { ...base, type: "usage", usage: { total: { totalTokens: 9 } } },
-    { ...base, message: "careful", type: "warning" },
-    { ...base, message: "retrying", type: "error", willRetry: true },
-    {
-      ...base,
-      error: null,
-      lifecycle: "completed",
-      status: "completed",
-      type: "terminal",
-      usage: { total: { totalTokens: 9 } }
-    }
-  ]
-}
-
-function parseOutput(output: string[]): RecordLine[] {
-  return output.flatMap((chunk) =>
-    chunk
-      .trim()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as RecordLine)
-  )
-}
-
-async function makeTemporaryDirectory(): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), "gpt-workflow-cli-"))
-  directories.push(directory)
-  return directory
-}
-
-function runDirectory(cwd: string, runId: string): string {
-  return workflowRunDirectory(cwd, "source-workflow", runId)
-}

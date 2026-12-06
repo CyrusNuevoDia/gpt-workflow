@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { homedir } from "node:os"
-import { join, resolve } from "node:path"
+import path from "node:path"
 
 import {
   encodeProjectPath,
@@ -24,13 +24,13 @@ describe("workflow storage", () => {
     process.env.CODEX_HOME = "relative-codex-home"
     const projectDirectory = "/Users/example/Git/project"
 
-    expect(resolveCodexHome()).toBe(resolve("relative-codex-home"))
+    expect(resolveCodexHome()).toBe(path.resolve("relative-codex-home"))
     expect(encodeProjectPath(projectDirectory)).toBe(
       "-Users-example-Git-project"
     )
     expect(projectWorkflowsDirectory(projectDirectory)).toBe(
-      join(
-        resolve("relative-codex-home"),
+      path.join(
+        path.resolve("relative-codex-home"),
         "projects",
         "-Users-example-Git-project",
         "workflows"
@@ -40,7 +40,7 @@ describe("workflow storage", () => {
 
   test("defaults CODEX_HOME to the user's Codex directory", () => {
     delete process.env.CODEX_HOME
-    expect(resolveCodexHome()).toBe(join(homedir(), ".codex"))
+    expect(resolveCodexHome()).toBe(path.join(homedir(), ".codex"))
   })
 
   test("builds workflow-scoped run paths and rejects unsafe segments", () => {

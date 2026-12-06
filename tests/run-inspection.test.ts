@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import path from "node:path"
 
 import { listRunSummaries, readRunStatus } from "../src/run-inspection.js"
 import { workflowRunDirectory } from "../src/workflow-storage.js"
@@ -9,8 +9,106 @@ import { workflowRunDirectory } from "../src/workflow-storage.js"
 const directories: string[] = []
 const originalCodexHome = process.env.CODEX_HOME
 
+const makeTemporaryDirectory = async (): Promise<string> => {
+  const directory = await mkdtemp(
+    path.join(tmpdir(), "gpt-workflow-inspection-")
+  )
+  directories.push(directory)
+  return directory
+}
+
+const runDirectory = (
+  cwd: string,
+  runId: string,
+  workflowName = "test-workflow"
+): string => workflowRunDirectory(cwd, workflowName, runId)
+
+const writeEvents = async (
+  cwd: string,
+  runId: string,
+  records: Record<string, unknown>[],
+  trailing = "",
+  workflowName = "test-workflow"
+): Promise<void> => {
+  const directory = runDirectory(cwd, runId, workflowName)
+  await mkdir(directory, { recursive: true })
+  await writeFile(
+    path.join(directory, "events.jsonl"),
+    `${records.map((record) => JSON.stringify(record)).join("\n")}\n${trailing}`
+  )
+}
+
+const writeJournal = async (
+  cwd: string,
+  runId: string,
+  records: Record<string, unknown>[],
+  workflowName = "test-workflow"
+): Promise<void> => {
+  const directory = runDirectory(cwd, runId, workflowName)
+  await mkdir(directory, { recursive: true })
+  await writeFile(
+    path.join(directory, "journal.jsonl"),
+    `${records.map((record) => JSON.stringify(record)).join("\n")}\n`
+  )
+}
+
+const eventRecord = (
+  type: string,
+  runId: string,
+  ts: number,
+  extra: Record<string, unknown> = {}
+): Record<string, unknown> => ({
+  runDirectory: `/tmp/runs/${runId}`,
+  runId,
+  schemaVersion: 1,
+  scriptPath: `/tmp/${runId}.js`,
+  sequence: ts,
+  ts,
+  type,
+  ...extra
+})
+
+const startedRecord = (runId: string, ts: number): Record<string, unknown> =>
+  eventRecord("run.started", runId, ts, {
+    meta: { description: `${runId} description`, name: `${runId}-name` }
+  })
+
+const terminalRecord = (
+  type: "run.completed" | "run.failed",
+  runId: string,
+  ts: number,
+  extra: Record<string, unknown> = {}
+): Record<string, unknown> => eventRecord(type, runId, ts, extra)
+
+const agentRecord = (
+  runId: string,
+  ts: number,
+  agentId: string,
+  event: Record<string, unknown>
+): Record<string, unknown> =>
+  eventRecord("agent.event", runId, ts, {
+    event: {
+      agentId,
+      itemId: null,
+      label: `${agentId}-label`,
+      method: "test/event",
+      phase: "Build",
+      requestedModel: "requested-model",
+      resolvedModel: "resolved-model",
+      sequence: ts,
+      threadId: `thread-${agentId}`,
+      timestamp: ts,
+      turnId: `turn-${agentId}`,
+      workflowRunId: runId,
+      ...event
+    }
+  })
+
 beforeEach(async () => {
-  process.env.CODEX_HOME = join(await makeTemporaryDirectory(), "codex-home")
+  process.env.CODEX_HOME = path.join(
+    await makeTemporaryDirectory(),
+    "codex-home"
+  )
 })
 
 afterEach(async () => {
@@ -376,7 +474,7 @@ describe("run inspection", () => {
 
   test("ignores legacy repository-local runs", async () => {
     const cwd = await makeTemporaryDirectory()
-    const legacyDirectory = join(
+    const legacyDirectory = path.join(
       cwd,
       ".codex",
       "workflows",
@@ -384,7 +482,7 @@ describe("run inspection", () => {
       "legacy-run"
     )
     await mkdir(legacyDirectory, { recursive: true })
-    await writeFile(join(legacyDirectory, "journal.jsonl"), "")
+    await writeFile(path.join(legacyDirectory, "journal.jsonl"), "")
     await expect(listRunSummaries(cwd)).resolves.toEqual([])
     await expect(readRunStatus(cwd, "legacy-run")).resolves.toBeNull()
   })
@@ -419,104 +517,3 @@ describe("run inspection", () => {
     )
   })
 })
-
-async function makeTemporaryDirectory(): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), "gpt-workflow-inspection-"))
-  directories.push(directory)
-  return directory
-}
-
-async function writeEvents(
-  cwd: string,
-  runId: string,
-  records: Record<string, unknown>[],
-  trailing = "",
-  workflowName = "test-workflow"
-): Promise<void> {
-  const directory = runDirectory(cwd, runId, workflowName)
-  await mkdir(directory, { recursive: true })
-  await writeFile(
-    join(directory, "events.jsonl"),
-    `${records.map((record) => JSON.stringify(record)).join("\n")}\n${trailing}`
-  )
-}
-
-async function writeJournal(
-  cwd: string,
-  runId: string,
-  records: Record<string, unknown>[],
-  workflowName = "test-workflow"
-): Promise<void> {
-  const directory = runDirectory(cwd, runId, workflowName)
-  await mkdir(directory, { recursive: true })
-  await writeFile(
-    join(directory, "journal.jsonl"),
-    `${records.map((record) => JSON.stringify(record)).join("\n")}\n`
-  )
-}
-
-function runDirectory(
-  cwd: string,
-  runId: string,
-  workflowName = "test-workflow"
-): string {
-  return workflowRunDirectory(cwd, workflowName, runId)
-}
-
-function startedRecord(runId: string, ts: number): Record<string, unknown> {
-  return eventRecord("run.started", runId, ts, {
-    meta: { description: `${runId} description`, name: `${runId}-name` }
-  })
-}
-
-function terminalRecord(
-  type: "run.completed" | "run.failed",
-  runId: string,
-  ts: number,
-  extra: Record<string, unknown> = {}
-): Record<string, unknown> {
-  return eventRecord(type, runId, ts, extra)
-}
-
-function agentRecord(
-  runId: string,
-  ts: number,
-  agentId: string,
-  event: Record<string, unknown>
-): Record<string, unknown> {
-  return eventRecord("agent.event", runId, ts, {
-    event: {
-      agentId,
-      itemId: null,
-      label: `${agentId}-label`,
-      method: "test/event",
-      phase: "Build",
-      requestedModel: "requested-model",
-      resolvedModel: "resolved-model",
-      sequence: ts,
-      threadId: `thread-${agentId}`,
-      timestamp: ts,
-      turnId: `turn-${agentId}`,
-      workflowRunId: runId,
-      ...event
-    }
-  })
-}
-
-function eventRecord(
-  type: string,
-  runId: string,
-  ts: number,
-  extra: Record<string, unknown> = {}
-): Record<string, unknown> {
-  return {
-    runDirectory: `/tmp/runs/${runId}`,
-    runId,
-    schemaVersion: 1,
-    scriptPath: `/tmp/${runId}.js`,
-    sequence: ts,
-    ts,
-    type,
-    ...extra
-  }
-}

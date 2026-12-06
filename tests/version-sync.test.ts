@@ -1,35 +1,35 @@
 import { expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import path from "node:path"
 
 import {
   checkPythonVersion,
   syncPythonVersion
 } from "../scripts/sync-python-version.js"
 
-async function withRepository(
+const withRepository = async (
   run: (repository: string) => Promise<void>
-): Promise<void> {
-  const repository = await mkdtemp(join(tmpdir(), "gpt-workflow-version-"))
-  const sdk = join(repository, "sdks/python")
-  await mkdir(join(sdk, "src/gpt_workflow"), { recursive: true })
-  await mkdir(join(sdk, "scripts"), { recursive: true })
+): Promise<void> => {
+  const repository = await mkdtemp(path.join(tmpdir(), "gpt-workflow-version-"))
+  const sdk = path.join(repository, "sdks/python")
+  await mkdir(path.join(sdk, "src/gpt_workflow"), { recursive: true })
+  await mkdir(path.join(sdk, "scripts"), { recursive: true })
   await writeFile(
-    join(repository, "package.json"),
+    path.join(repository, "package.json"),
     JSON.stringify({ name: "gpt-workflow", version: "1.2.3" })
   )
-  await writeFile(join(sdk, "pyproject.toml"), 'version = "0.0.1"\n')
+  await writeFile(path.join(sdk, "pyproject.toml"), 'version = "0.0.1"\n')
   await writeFile(
-    join(sdk, "src/gpt_workflow/_version.py"),
+    path.join(sdk, "src/gpt_workflow/_version.py"),
     'VERSION = "0.0.1"\n'
   )
   await writeFile(
-    join(sdk, "scripts/verify-package.py"),
+    path.join(sdk, "scripts/verify-package.py"),
     'EXPECTED_VERSION = "0.0.1"\n'
   )
   await writeFile(
-    join(sdk, "uv.lock"),
+    path.join(sdk, "uv.lock"),
     '[[package]]\nname = "gpt-workflow"\nversion = "0.0.1"\n'
   )
   try {
@@ -40,8 +40,8 @@ async function withRepository(
 }
 
 const updateLock = async (sdk: string, check: boolean): Promise<void> => {
-  const path = join(sdk, "uv.lock")
-  const source = await readFile(path, "utf-8")
+  const lockPath = path.join(sdk, "uv.lock")
+  const source = await readFile(lockPath, "utf-8")
   if (check) {
     if (!source.includes('version = "1.2.3"')) {
       throw new Error("lock drift")
@@ -49,7 +49,7 @@ const updateLock = async (sdk: string, check: boolean): Promise<void> => {
     return
   }
   await writeFile(
-    path,
+    lockPath,
     source.replace('version = "0.0.1"', 'version = "1.2.3"')
   )
 }
@@ -83,7 +83,10 @@ test("check rejects drift without mutating it", async () => {
       "Python version drift"
     )
     expect(
-      await readFile(join(repository, "sdks/python/pyproject.toml"), "utf-8")
+      await readFile(
+        path.join(repository, "sdks/python/pyproject.toml"),
+        "utf-8"
+      )
     ).toBe('version = "0.0.1"\n')
   })
 })
@@ -91,7 +94,7 @@ test("check rejects drift without mutating it", async () => {
 test("sync rejects malformed canonical versions", async () => {
   await withRepository(async (repository) => {
     await writeFile(
-      join(repository, "package.json"),
+      path.join(repository, "package.json"),
       JSON.stringify({ name: "gpt-workflow", version: "latest" })
     )
     await expect(syncPythonVersion(repository, updateLock)).rejects.toThrow(

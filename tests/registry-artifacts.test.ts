@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import path from "node:path"
 
 import {
   verifyNPMArtifact,
@@ -9,10 +9,10 @@ import {
   waitForRegistryArtifacts
 } from "../scripts/verify-registry-artifacts.js"
 
-async function withDirectory(
+const withDirectory = async (
   run: (directory: string) => Promise<void>
-): Promise<void> {
-  const directory = await mkdtemp(join(tmpdir(), "gpt-workflow-registry-"))
+): Promise<void> => {
+  const directory = await mkdtemp(path.join(tmpdir(), "gpt-workflow-registry-"))
   try {
     await run(directory)
   } finally {
@@ -22,7 +22,7 @@ async function withDirectory(
 
 test("npm verification requires byte-identical integrity", async () => {
   await withDirectory(async (directory) => {
-    const tarball = join(directory, "gpt-workflow-1.2.3.tgz")
+    const tarball = path.join(directory, "gpt-workflow-1.2.3.tgz")
     const bytes = new TextEncoder().encode("npm artifact")
     await writeFile(tarball, bytes)
     const integrity = `sha512-${new Bun.CryptoHasher("sha512").update(bytes).digest("base64")}`
@@ -41,14 +41,14 @@ test("npm verification requires byte-identical integrity", async () => {
 
 test("PyPI verification requires the exact wheel and sdist hashes", async () => {
   await withDirectory(async (directory) => {
-    await mkdir(join(directory, "ignored"))
+    await mkdir(path.join(directory, "ignored"))
     const files = [
       ["gpt_workflow-1.2.3-py3-none-any.whl", "wheel"],
       ["gpt_workflow-1.2.3.tar.gz", "sdist"]
     ] as const
     await Promise.all(
       files.map(([name, contents]) =>
-        writeFile(join(directory, name), contents)
+        writeFile(path.join(directory, name), contents)
       )
     )
     const urls = files.map(([filename, contents]) => ({
@@ -76,7 +76,7 @@ test.concurrent.each([200, 503])(
   "post-publish npm verification succeeds after initial HTTP %i",
   async (status) => {
     await withDirectory(async (directory) => {
-      const tarball = join(directory, "gpt-workflow-1.2.3.tgz")
+      const tarball = path.join(directory, "gpt-workflow-1.2.3.tgz")
       await writeFile(tarball, "npm artifact")
       const hash = new Bun.CryptoHasher("sha512")
         .update("npm artifact")
@@ -112,7 +112,7 @@ test.concurrent("post-publish PyPI verification waits for the second matching fi
     ]
     await Promise.all(
       files.map(({ filename, contents }) =>
-        writeFile(join(directory, filename), contents)
+        writeFile(path.join(directory, filename), contents)
       )
     )
     const urls = files.map(({ filename, contents }) => ({
@@ -140,7 +140,7 @@ test.concurrent("post-publish PyPI verification waits for the second matching fi
 
 test("post-publish verification times out when the release stays absent", async () => {
   await withDirectory(async (directory) => {
-    const tarball = join(directory, "package.tgz")
+    const tarball = path.join(directory, "package.tgz")
     await writeFile(tarball, "npm artifact")
     using server = Bun.serve({
       fetch: () => new Response(null, { status: 404 }),
@@ -155,7 +155,7 @@ test("post-publish verification times out when the release stays absent", async 
 
 test("post-publish verification fails immediately on a different digest", async () => {
   await withDirectory(async (directory) => {
-    const tarball = join(directory, "package.tgz")
+    const tarball = path.join(directory, "package.tgz")
     await writeFile(tarball, "npm artifact")
     let probes = 0
     using server = Bun.serve({
@@ -175,7 +175,7 @@ test("post-publish verification fails immediately on a different digest", async 
 
 test("post-publish verification bounds the time spent reading the response body", async () => {
   await withDirectory(async (directory) => {
-    const tarball = join(directory, "package.tgz")
+    const tarball = path.join(directory, "package.tgz")
     await writeFile(tarball, "npm artifact")
     using server = Bun.serve({
       fetch: () =>
