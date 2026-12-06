@@ -1,5 +1,5 @@
 import { open, readFile } from "node:fs/promises"
-import { join } from "node:path"
+import path from "node:path"
 
 import type { AppServerJSONValue } from "./app-server.js"
 import { parseWorkflowJournalEntry } from "./workflow-journal.js"
@@ -9,7 +9,7 @@ import {
   listStoredWorkflowRuns
 } from "./workflow-storage.js"
 
-const RUN_ID_PATTERN = /^[A-Za-z0-9._-]+$/
+const RUN_ID_PATTERN = /^[A-Za-z0-9._-]+$/u
 const READ_CHUNK_SIZE = 4096
 
 export type RunSummaryStatus = "completed" | "failed" | "incomplete" | "unknown"
@@ -85,102 +85,25 @@ type MutableAgent = RunAgent & {
   terminalStatus: "completed" | "failed" | null
 }
 
-export async function listRunSummaries(cwd: string): Promise<RunSummary[]> {
-  const runs = await listStoredWorkflowRuns(cwd)
-  const summaries = await Promise.all(
-    runs.map(({ directory, runId }) => readRunSummary(directory, runId))
-  )
-  return summaries.toSorted((left, right) => {
-    if (left.startedAt === null) {
-      return right.startedAt === null
-        ? left.runId.localeCompare(right.runId)
-        : 1
-    }
-    if (right.startedAt === null) {
-      return -1
-    }
-    return (
-      right.startedAt - left.startedAt || left.runId.localeCompare(right.runId)
-    )
-  })
-}
+const isRecord = (value: unknown): value is EventRecord =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
 
-export async function readRunStatus(
-  cwd: string,
-  runId: string
-): Promise<RunInspectionStatus | null> {
-  if (!(RUN_ID_PATTERN.test(runId) && isSafePathSegment(runId))) {
+const parseEventLine = (source: string): EventRecord | null => {
+  if (source.trim().length === 0) {
     return null
   }
-  const matches = await findStoredWorkflowRuns(cwd, runId)
-  if (matches.length === 0) {
+  try {
+    const value: unknown = JSON.parse(source)
+    return isRecord(value) ? value : null
+  } catch {
     return null
   }
-  if (matches.length > 1) {
-    throw new Error(`run ID is ambiguous: ${runId}`)
-  }
-  const runDirectory = matches[0]?.directory
-  if (runDirectory === undefined) {
-    return null
-  }
-
-  const eventsPath = join(runDirectory, "events.jsonl")
-  let source: string
-  try {
-    source = await readFile(eventsPath, "utf-8")
-  } catch (error) {
-    if (!isMissingFile(error)) {
-      throw error
-    }
-    return readJournalStatus(runDirectory, runId)
-  }
-
-  return buildRunStatus(runId, parseEventLines(source))
 }
 
-async function readRunSummary(
-  runDirectory: string,
-  runId: string
-): Promise<RunSummary> {
-  const eventsPath = join(runDirectory, "events.jsonl")
-  try {
-    const { first, last } = await readBoundaryRecords(eventsPath)
-    return summarizeRecords(runId, first, last)
-  } catch (error) {
-    if (!isMissingFile(error)) {
-      throw error
-    }
-    return {
-      journalOnly: true,
-      lastEventAt: null,
-      name: null,
-      runId,
-      scriptPath: null,
-      startedAt: null,
-      status: "unknown"
-    }
-  }
-}
-
-async function readBoundaryRecords(
-  path: string
-): Promise<{ first: EventRecord | null; last: EventRecord | null }> {
-  const file = await open(path, "r")
-  try {
-    const { size } = await file.stat()
-    return {
-      first: await readFirstRecord(file, size),
-      last: await readLastRecord(file, size)
-    }
-  } finally {
-    await file.close()
-  }
-}
-
-async function readFirstRecord(
+const readFirstRecord = async (
   file: Awaited<ReturnType<typeof open>>,
   size: number
-): Promise<EventRecord | null> {
+): Promise<EventRecord | null> => {
   let offset = 0
   let pending = ""
   while (offset < size) {
@@ -205,10 +128,10 @@ async function readFirstRecord(
   return parseEventLine(pending)
 }
 
-async function readLastRecord(
+const readLastRecord = async (
   file: Awaited<ReturnType<typeof open>>,
   size: number
-): Promise<EventRecord | null> {
+): Promise<EventRecord | null> => {
   let offset = size
   let pending = ""
   while (offset > 0) {
@@ -231,34 +154,39 @@ async function readLastRecord(
   return parseEventLine(pending)
 }
 
-function parseEventLines(source: string): EventRecord[] {
-  const records: EventRecord[] = []
-  for (const line of source.split("\n")) {
-    const record = parseEventLine(line)
-    if (record !== null) {
-      records.push(record)
-    }
-  }
-  return records
-}
-
-function parseEventLine(source: string): EventRecord | null {
-  if (source.trim().length === 0) {
-    return null
-  }
+const readBoundaryRecords = async (
+  filePath: string
+): Promise<{ first: EventRecord | null; last: EventRecord | null }> => {
+  const file = await open(filePath, "r")
   try {
-    const value: unknown = JSON.parse(source)
-    return isRecord(value) ? value : null
-  } catch {
-    return null
+    const { size } = await file.stat()
+    return {
+      first: await readFirstRecord(file, size),
+      last: await readLastRecord(file, size)
+    }
+  } finally {
+    await file.close()
   }
 }
 
-function summarizeRecords(
+const numberOrNull = (value: unknown): number | null =>
+  typeof value === "number" && Number.isFinite(value) ? value : null
+
+const stringOrNull = (value: unknown): string | null =>
+  typeof value === "string" ? value : null
+
+const terminalStatus = (terminal: EventRecord | null): RunSummaryStatus => {
+  if (terminal?.type === "run.completed") {
+    return "completed"
+  }
+  return terminal?.type === "run.failed" ? "failed" : "incomplete"
+}
+
+const summarizeRecords = (
   runId: string,
   first: EventRecord | null,
   last: EventRecord | null
-): RunSummary {
+): RunSummary => {
   const started = first?.type === "run.started" ? first : null
   const terminal =
     last?.type === "run.completed" || last?.type === "run.failed" ? last : null
@@ -286,185 +214,63 @@ function summarizeRecords(
   return summary
 }
 
-function buildRunStatus(runId: string, records: EventRecord[]): RunStatus {
-  const { agents, first, last, phases, started } = collectRunRecords(records)
-  const summary = summarizeRecords(runId, started ?? first, last)
-  rollUpPhases(phases, agents)
-  const status: RunStatus = {
-    ...summary,
-    agents: makeRunAgents(agents),
-    phases: [...phases.values()]
-  }
-  copyTerminalPayload(status, last)
-  return status
-}
+const isMissingFile = (error: unknown): boolean =>
+  error !== null &&
+  typeof error === "object" &&
+  "code" in error &&
+  error.code === "ENOENT"
 
-function collectRunRecords(records: EventRecord[]): {
-  agents: Map<string, MutableAgent>
-  first: EventRecord | null
-  last: EventRecord | null
-  phases: Map<string, RunPhase>
-  started: EventRecord | null
-} {
-  let first: EventRecord | null = null
-  let started: EventRecord | null = null
-  let last: EventRecord | null = null
-  const phases = new Map<string, RunPhase>()
-  const agents = new Map<string, MutableAgent>()
-
-  for (const record of records) {
-    first ??= record
-    last = record
-    if (record.type === "run.started") {
-      started ??= record
-      phases.clear()
-      agents.clear()
-      continue
-    }
-    if (record.type === "workflow.event") {
-      const phase = readPhase(record)
-      if (phase !== null && !phases.has(phase.title)) {
-        phases.set(phase.title, phase)
-      }
-      continue
-    }
-    if (record.type !== "agent.event" || !isRecord(record.event)) {
-      continue
-    }
-    updateAgent(agents, record.event)
-  }
-  return { agents, first, last, phases, started }
-}
-
-function readPhase(record: EventRecord): RunPhase | null {
-  const notification = isRecord(record.event) ? record.event : null
-  const event =
-    notification !== null && isRecord(notification.event)
-      ? notification.event
-      : null
-  if (event?.type !== "phase" || typeof event.title !== "string") {
-    return null
-  }
-  return {
-    agents: { completed: 0, failed: 0, started: 0 },
-    detail: stringOrNull(event.detail),
-    title: event.title,
-    tokens: emptyTokenTotals()
-  }
-}
-
-function makeRunAgents(agents: Map<string, MutableAgent>): RunAgent[] {
-  return [...agents.values()].map((agent): RunAgent => ({
-    agentId: agent.agentId,
-    label: agent.label,
-    model: agent.model,
-    phase: agent.phase,
-    status: agent.terminalStatus ?? "incomplete",
-    tokens: agent.tokens
-  }))
-}
-
-function rollUpPhases(
-  phases: Map<string, RunPhase>,
-  agents: Map<string, MutableAgent>
-): void {
-  for (const agent of agents.values()) {
-    const phase = agent.phase === null ? undefined : phases.get(agent.phase)
-    if (phase === undefined) {
-      continue
-    }
-    if (agent.started) {
-      phase.agents.started += 1
-    }
-    if (agent.terminalStatus === "completed") {
-      phase.agents.completed += 1
-    } else if (agent.terminalStatus === "failed") {
-      phase.agents.failed += 1
-    }
-    addTokenTotals(phase.tokens, agent.tokens)
-  }
-}
-
-function copyTerminalPayload(
-  status: RunStatus,
-  last: EventRecord | null
-): void {
-  if (last?.type === "run.failed") {
-    const { error } = last
-    if (
-      isRecord(error) &&
-      typeof error.name === "string" &&
-      typeof error.message === "string"
-    ) {
-      status.error = { message: error.message, name: error.name }
-    }
-  }
-  if (last?.type === "run.completed") {
-    if (Object.hasOwn(last, "failures")) {
-      status.failures = last.failures as AppServerJSONValue
-    }
-    if (Object.hasOwn(last, "result")) {
-      status.result = last.result as AppServerJSONValue
-    }
-  }
-}
-
-function terminalStatus(terminal: EventRecord | null): RunSummaryStatus {
-  if (terminal?.type === "run.completed") {
-    return "completed"
-  }
-  return terminal?.type === "run.failed" ? "failed" : "incomplete"
-}
-
-function updateAgent(
-  agents: Map<string, MutableAgent>,
-  event: EventRecord
-): void {
-  if (typeof event.agentId !== "string") {
-    return
-  }
-  const agent = agents.get(event.agentId) ?? {
-    agentId: event.agentId,
-    label: null,
-    model: null,
-    phase: null,
-    started: false,
-    status: "incomplete" as const,
-    terminalStatus: null,
-    tokens: null
-  }
-  if (typeof event.label === "string") {
-    agent.label = event.label
-  }
-  if (typeof event.phase === "string") {
-    agent.phase = event.phase
-  }
-  if (typeof event.resolvedModel === "string") {
-    agent.model = event.resolvedModel
-  } else if (agent.model === null && typeof event.requestedModel === "string") {
-    agent.model = event.requestedModel
-  }
-  if (event.type === "lifecycle" && event.lifecycle === "started") {
-    agent.started = true
-  }
-  if (event.type === "terminal" && typeof event.status === "string") {
-    agent.terminalStatus = event.status === "completed" ? "completed" : "failed"
-    if (event.usage !== null && isJSONValue(event.usage)) {
-      agent.tokens = event.usage
-    }
-  } else if (event.type === "usage" && isJSONValue(event.usage)) {
-    agent.tokens = event.usage
-  }
-  agents.set(event.agentId, agent)
-}
-
-async function readJournalStatus(
+const readRunSummary = async (
   runDirectory: string,
   runId: string
-): Promise<JournalRunStatus> {
+): Promise<RunSummary> => {
+  const eventsPath = path.join(runDirectory, "events.jsonl")
+  try {
+    const { first, last } = await readBoundaryRecords(eventsPath)
+    return summarizeRecords(runId, first, last)
+  } catch (error) {
+    if (!isMissingFile(error)) {
+      throw error
+    }
+    return {
+      journalOnly: true,
+      lastEventAt: null,
+      name: null,
+      runId,
+      scriptPath: null,
+      startedAt: null,
+      status: "unknown"
+    }
+  }
+}
+
+export const listRunSummaries = async (cwd: string): Promise<RunSummary[]> => {
+  const runs = await listStoredWorkflowRuns(cwd)
+  const summaries = await Promise.all(
+    runs.map(({ directory, runId }) => readRunSummary(directory, runId))
+  )
+  return summaries.toSorted((left, right) => {
+    if (left.startedAt === null) {
+      return right.startedAt === null
+        ? left.runId.localeCompare(right.runId)
+        : 1
+    }
+    if (right.startedAt === null) {
+      return -1
+    }
+    return (
+      right.startedAt - left.startedAt || left.runId.localeCompare(right.runId)
+    )
+  })
+}
+
+const readJournalStatus = async (
+  runDirectory: string,
+  runId: string
+): Promise<JournalRunStatus> => {
   let source = ""
   try {
-    source = await readFile(join(runDirectory, "journal.jsonl"), "utf-8")
+    source = await readFile(path.join(runDirectory, "journal.jsonl"), "utf-8")
   } catch (error) {
     if (!isMissingFile(error)) {
       throw error
@@ -513,10 +319,144 @@ async function readJournalStatus(
   }
 }
 
-function addTokenTotals(
+const emptyTokenTotals = (): RunTokenTotals => ({
+  cachedInputTokens: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  reasoningOutputTokens: 0,
+  totalTokens: 0
+})
+
+const readPhase = (record: EventRecord): RunPhase | null => {
+  const notification = isRecord(record.event) ? record.event : null
+  const event =
+    notification !== null && isRecord(notification.event)
+      ? notification.event
+      : null
+  if (event?.type !== "phase" || typeof event.title !== "string") {
+    return null
+  }
+  return {
+    agents: { completed: 0, failed: 0, started: 0 },
+    detail: stringOrNull(event.detail),
+    title: event.title,
+    tokens: emptyTokenTotals()
+  }
+}
+
+const isJSONValue = (value: unknown): value is AppServerJSONValue => {
+  if (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "boolean"
+  ) {
+    return true
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value)
+  }
+  if (Array.isArray(value)) {
+    return value.every(isJSONValue)
+  }
+  return isRecord(value) && Object.values(value).every(isJSONValue)
+}
+
+const updateAgent = (
+  agents: Map<string, MutableAgent>,
+  event: EventRecord
+): void => {
+  if (typeof event.agentId !== "string") {
+    return
+  }
+  const agent = agents.get(event.agentId) ?? {
+    agentId: event.agentId,
+    label: null,
+    model: null,
+    phase: null,
+    started: false,
+    status: "incomplete" as const,
+    terminalStatus: null,
+    tokens: null
+  }
+  if (typeof event.label === "string") {
+    agent.label = event.label
+  }
+  if (typeof event.phase === "string") {
+    agent.phase = event.phase
+  }
+  if (typeof event.resolvedModel === "string") {
+    agent.model = event.resolvedModel
+  } else if (agent.model === null && typeof event.requestedModel === "string") {
+    agent.model = event.requestedModel
+  }
+  if (event.type === "lifecycle" && event.lifecycle === "started") {
+    agent.started = true
+  }
+  if (event.type === "terminal" && typeof event.status === "string") {
+    agent.terminalStatus = event.status === "completed" ? "completed" : "failed"
+    if (event.usage !== null && isJSONValue(event.usage)) {
+      agent.tokens = event.usage
+    }
+  } else if (event.type === "usage" && isJSONValue(event.usage)) {
+    agent.tokens = event.usage
+  }
+  agents.set(event.agentId, agent)
+}
+
+const collectRunRecords = (
+  records: EventRecord[]
+): {
+  agents: Map<string, MutableAgent>
+  first: EventRecord | null
+  last: EventRecord | null
+  phases: Map<string, RunPhase>
+  started: EventRecord | null
+} => {
+  let first: EventRecord | null = null
+  let started: EventRecord | null = null
+  let last: EventRecord | null = null
+  const phases = new Map<string, RunPhase>()
+  const agents = new Map<string, MutableAgent>()
+
+  for (const record of records) {
+    first ??= record
+    last = record
+    if (record.type === "run.started") {
+      started ??= record
+      phases.clear()
+      agents.clear()
+      continue
+    }
+    if (record.type === "workflow.event") {
+      const phase = readPhase(record)
+      if (phase !== null && !phases.has(phase.title)) {
+        phases.set(phase.title, phase)
+      }
+      continue
+    }
+    if (record.type !== "agent.event" || !isRecord(record.event)) {
+      continue
+    }
+    updateAgent(agents, record.event)
+  }
+  return { agents, first, last, phases, started }
+}
+
+const tokenNumber = (
+  usage: EventRecord,
+  camelCase: string,
+  snakeCase: string
+): number => {
+  const value = usage[camelCase] ?? usage[snakeCase]
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : 0
+}
+
+const addTokenTotals = (
   totals: RunTokenTotals,
   usage: AppServerJSONValue | null
-): void {
+): void => {
   if (!isRecord(usage)) {
     return
   }
@@ -540,61 +480,114 @@ function addTokenTotals(
   totals.totalTokens += tokenNumber(cumulative, "totalTokens", "total_tokens")
 }
 
-function emptyTokenTotals(): RunTokenTotals {
-  return {
-    cachedInputTokens: 0,
-    inputTokens: 0,
-    outputTokens: 0,
-    reasoningOutputTokens: 0,
-    totalTokens: 0
+const rollUpPhases = (
+  phases: Map<string, RunPhase>,
+  agents: Map<string, MutableAgent>
+): void => {
+  for (const agent of agents.values()) {
+    const phase = agent.phase === null ? undefined : phases.get(agent.phase)
+    if (phase === undefined) {
+      continue
+    }
+    if (agent.started) {
+      phase.agents.started += 1
+    }
+    if (agent.terminalStatus === "completed") {
+      phase.agents.completed += 1
+    } else if (agent.terminalStatus === "failed") {
+      phase.agents.failed += 1
+    }
+    addTokenTotals(phase.tokens, agent.tokens)
   }
 }
 
-function tokenNumber(
-  usage: EventRecord,
-  camelCase: string,
-  snakeCase: string
-): number {
-  const value = usage[camelCase] ?? usage[snakeCase]
-  return typeof value === "number" && Number.isFinite(value) && value >= 0
-    ? value
-    : 0
-}
+const makeRunAgents = (agents: Map<string, MutableAgent>): RunAgent[] =>
+  [...agents.values()].map((agent): RunAgent => ({
+    agentId: agent.agentId,
+    label: agent.label,
+    model: agent.model,
+    phase: agent.phase,
+    status: agent.terminalStatus ?? "incomplete",
+    tokens: agent.tokens
+  }))
 
-function isMissingFile(error: unknown): boolean {
-  return (
-    error !== null &&
-    typeof error === "object" &&
-    "code" in error &&
-    error.code === "ENOENT"
-  )
-}
-
-function isRecord(value: unknown): value is EventRecord {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-}
-
-function isJSONValue(value: unknown): value is AppServerJSONValue {
-  if (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "boolean"
-  ) {
-    return true
+const copyTerminalPayload = (
+  status: RunStatus,
+  last: EventRecord | null
+): void => {
+  if (last?.type === "run.failed") {
+    const { error } = last
+    if (
+      isRecord(error) &&
+      typeof error.name === "string" &&
+      typeof error.message === "string"
+    ) {
+      status.error = { message: error.message, name: error.name }
+    }
   }
-  if (typeof value === "number") {
-    return Number.isFinite(value)
+  if (last?.type === "run.completed") {
+    if (Object.hasOwn(last, "failures")) {
+      status.failures = last.failures as AppServerJSONValue
+    }
+    if (Object.hasOwn(last, "result")) {
+      status.result = last.result as AppServerJSONValue
+    }
   }
-  if (Array.isArray(value)) {
-    return value.every(isJSONValue)
-  }
-  return isRecord(value) && Object.values(value).every(isJSONValue)
 }
 
-function numberOrNull(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null
+const buildRunStatus = (runId: string, records: EventRecord[]): RunStatus => {
+  const { agents, first, last, phases, started } = collectRunRecords(records)
+  const summary = summarizeRecords(runId, started ?? first, last)
+  rollUpPhases(phases, agents)
+  const status: RunStatus = {
+    ...summary,
+    agents: makeRunAgents(agents),
+    phases: [...phases.values()]
+  }
+  copyTerminalPayload(status, last)
+  return status
 }
 
-function stringOrNull(value: unknown): string | null {
-  return typeof value === "string" ? value : null
+const parseEventLines = (source: string): EventRecord[] => {
+  const records: EventRecord[] = []
+  for (const line of source.split("\n")) {
+    const record = parseEventLine(line)
+    if (record !== null) {
+      records.push(record)
+    }
+  }
+  return records
+}
+
+export const readRunStatus = async (
+  cwd: string,
+  runId: string
+): Promise<RunInspectionStatus | null> => {
+  if (!(RUN_ID_PATTERN.test(runId) && isSafePathSegment(runId))) {
+    return null
+  }
+  const matches = await findStoredWorkflowRuns(cwd, runId)
+  if (matches.length === 0) {
+    return null
+  }
+  if (matches.length > 1) {
+    throw new Error(`run ID is ambiguous: ${runId}`)
+  }
+  const runDirectory = matches[0]?.directory
+  if (runDirectory === undefined) {
+    return null
+  }
+
+  const eventsPath = path.join(runDirectory, "events.jsonl")
+  let source: string
+  try {
+    source = await readFile(eventsPath, "utf-8")
+  } catch (error) {
+    if (!isMissingFile(error)) {
+      throw error
+    }
+    return readJournalStatus(runDirectory, runId)
+  }
+
+  return buildRunStatus(runId, parseEventLines(source))
 }

@@ -1,9 +1,9 @@
 import type { Dirent } from "node:fs"
 import { readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join, resolve } from "node:path"
+import path from "node:path"
 
-const SAFE_PATH_SEGMENT_PATTERN = /^[A-Za-z0-9._-]+$/
+const SAFE_PATH_SEGMENT_PATTERN = /^[A-Za-z0-9._-]+$/u
 
 export type StoredWorkflowRun = {
   directory: string
@@ -11,53 +11,100 @@ export type StoredWorkflowRun = {
   workflowName: string
 }
 
-export function resolveCodexHome(): string {
+export const resolveCodexHome = (): string => {
   const configured = process.env.CODEX_HOME
-  return resolve(
+  return path.resolve(
     configured === undefined || configured.length === 0
-      ? join(homedir(), ".codex")
+      ? path.join(homedir(), ".codex")
       : configured
   )
 }
 
-export function encodeProjectPath(projectDirectory: string): string {
-  const encoded = resolve(projectDirectory)
+export const encodeProjectPath = (projectDirectory: string): string => {
+  const encoded = path
+    .resolve(projectDirectory)
     .replaceAll("\\", "/")
     .replaceAll(":", "-")
     .replaceAll("/", "-")
   return encoded.startsWith("-") ? encoded : `-${encoded}`
 }
 
-export function projectWorkflowsDirectory(projectDirectory: string): string {
-  return join(
+export const projectWorkflowsDirectory = (projectDirectory: string): string =>
+  path.join(
     resolveCodexHome(),
     "projects",
     encodeProjectPath(projectDirectory),
     "workflows"
   )
+
+export const isSafePathSegment = (value: string): boolean =>
+  SAFE_PATH_SEGMENT_PATTERN.test(value) && value !== "." && value !== ".."
+
+export const assertSafePathSegment = (value: string, name: string): void => {
+  if (!isSafePathSegment(value)) {
+    throw new TypeError(
+      `${name} must contain only letters, numbers, periods, underscores, and hyphens, and must not be . or ..`
+    )
+  }
 }
 
-export function workflowRunsDirectory(
+export const workflowRunsDirectory = (
   projectDirectory: string,
   workflowName: string
-): string {
+): string => {
   assertSafePathSegment(workflowName, "workflow name")
-  return join(projectWorkflowsDirectory(projectDirectory), workflowName, "runs")
+  return path.join(
+    projectWorkflowsDirectory(projectDirectory),
+    workflowName,
+    "runs"
+  )
 }
 
-export function workflowRunDirectory(
+export const workflowRunDirectory = (
   projectDirectory: string,
   workflowName: string,
   runId: string
-): string {
+): string => {
   assertSafePathSegment(runId, "run ID")
-  return join(workflowRunsDirectory(projectDirectory, workflowName), runId)
+  return path.join(workflowRunsDirectory(projectDirectory, workflowName), runId)
 }
 
-export async function findStoredWorkflowRuns(
+const isMissingFile = (error: unknown): boolean =>
+  typeof error === "object" &&
+  error !== null &&
+  "code" in error &&
+  error.code === "ENOENT"
+
+const readDirectories = async (
+  directory: string
+): Promise<Dirent<string>[]> => {
+  try {
+    const entries = await readdir(directory, { withFileTypes: true })
+    return entries.filter((entry) => entry.isDirectory())
+  } catch (error) {
+    if (isMissingFile(error)) {
+      return []
+    }
+    throw error
+  }
+}
+
+export const isDirectory = async (directory: string): Promise<boolean> => {
+  try {
+    const stats = await stat(directory)
+    return stats.isDirectory()
+  } catch (error) {
+    if (isMissingFile(error)) {
+      return false
+    }
+    throw error
+  }
+}
+
+export const findStoredWorkflowRuns = async (
   projectDirectory: string,
   runId: string
-): Promise<StoredWorkflowRun[]> {
+): Promise<StoredWorkflowRun[]> => {
   assertSafePathSegment(runId, "run ID")
   const workflowsDirectory = projectWorkflowsDirectory(projectDirectory)
   const workflows = await readDirectories(workflowsDirectory)
@@ -79,9 +126,9 @@ export async function findStoredWorkflowRuns(
   return matches.filter((match) => match !== null)
 }
 
-export async function listStoredWorkflowRuns(
+export const listStoredWorkflowRuns = async (
   projectDirectory: string
-): Promise<StoredWorkflowRun[]> {
+): Promise<StoredWorkflowRun[]> => {
   const workflows = await readDirectories(
     projectWorkflowsDirectory(projectDirectory)
   )
@@ -107,51 +154,4 @@ export async function listStoredWorkflowRuns(
     })
   )
   return grouped.flat()
-}
-
-export function isSafePathSegment(value: string): boolean {
-  return (
-    SAFE_PATH_SEGMENT_PATTERN.test(value) && value !== "." && value !== ".."
-  )
-}
-
-export function assertSafePathSegment(value: string, name: string): void {
-  if (!isSafePathSegment(value)) {
-    throw new TypeError(
-      `${name} must contain only letters, numbers, periods, underscores, and hyphens, and must not be . or ..`
-    )
-  }
-}
-
-export async function isDirectory(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isDirectory()
-  } catch (error) {
-    if (isMissingFile(error)) {
-      return false
-    }
-    throw error
-  }
-}
-
-async function readDirectories(path: string): Promise<Dirent<string>[]> {
-  try {
-    return (await readdir(path, { withFileTypes: true })).filter((entry) =>
-      entry.isDirectory()
-    )
-  } catch (error) {
-    if (isMissingFile(error)) {
-      return []
-    }
-    throw error
-  }
-}
-
-function isMissingFile(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    error.code === "ENOENT"
-  )
 }

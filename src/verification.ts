@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises"
-import { join, relative, resolve } from "node:path"
+import path from "node:path"
 
 import { workflowRunDirectory } from "./workflow-storage.js"
 
@@ -179,25 +179,25 @@ export type VerificationReport = {
 }
 
 const SENSITIVE_KEY =
-  /(?:authorization|api[-_]?key|access[-_]?token|cookie|password|secret|environment|credential)/i
+  /(?:authorization|api[-_]?key|access[-_]?token|cookie|password|secret|environment|credential)/iu
 const SECRET_PATTERNS = [
-  /bearer\s+[a-z0-9._~+/=-]{8,}/gi,
-  /\b(?:sk|rk)-[a-z0-9_-]{12,}\b/gi,
-  /\bghp_[a-z0-9_]{12,}\b/gi,
-  /\bgithub_pat_[a-z0-9_]{12,}\b/gi,
-  /\bxox[baprs]-[a-z0-9_-]{12,}\b/gi,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\beyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\b/gi,
-  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g,
-  /(?:cookie|set-cookie)\s*[:=]\s*[^\s,;]+/gi,
-  /(?:api[_-]?key|access[_-]?token|authorization|password|secret)\s*[:=]\s*["']?[^\s,"'}]+/gi,
-  /(?:OPENAI|ANTHROPIC|CODEX)_[A-Z0-9_]*KEY\s*=\s*[^\s]+/g
+  /bearer\s+[a-z0-9._~+/=-]{8,}/giu,
+  /\b(?:sk|rk)-[a-z0-9_-]{12,}\b/giu,
+  /\bghp_[a-z0-9_]{12,}\b/giu,
+  /\bgithub_pat_[a-z0-9_]{12,}\b/giu,
+  /\bxox[baprs]-[a-z0-9_-]{12,}\b/giu,
+  /\bAKIA[0-9A-Z]{16}\b/gu,
+  /\beyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\b/giu,
+  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/gu,
+  /(?:cookie|set-cookie)\s*[:=]\s*[^\s,;]+/giu,
+  /(?:api[_-]?key|access[_-]?token|authorization|password|secret)\s*[:=]\s*["']?[^\s,"'}]+/giu,
+  /(?:OPENAI|ANTHROPIC|CODEX)_[A-Z0-9_]*KEY\s*=\s*[^\s]+/gu
 ]
-const BEARER_PREFIX = /^bearer\s/i
-const SENSITIVE_EXACT_KEY = /^(?:token|env)$/i
-const SECRET_KEY_PREFIX = /^(.*?[:=]\s*)["']?/i
-const JAVASCRIPT_EXTENSION = /\.js$/
-const PARITY_ID = /^parity-(\d+[a-z]?)-/
+const BEARER_PREFIX = /^bearer\s/iu
+const SENSITIVE_EXACT_KEY = /^(?:token|env)$/iu
+const SECRET_KEY_PREFIX = /^(?<prefix>.*?[:=]\s*)["']?/iu
+const JAVASCRIPT_EXTENSION = /\.js$/u
+const PARITY_ID = /^parity-(?<id>\d+[a-z]?)-/u
 
 const EVENT_FIELDS: Record<string, readonly string[]> = {
   "verification.condition": ["condition", "status", "evidence"],
@@ -248,7 +248,7 @@ const EVENT_FIELDS: Record<string, readonly string[]> = {
 
 let redactionCount = 0
 
-export function redactText(value: string): string {
+export const redactText = (value: string): string => {
   let result = value
   for (const pattern of SECRET_PATTERNS) {
     // oxlint-disable-next-line no-loop-func -- the callback runs synchronously inside replace
@@ -264,10 +264,10 @@ export function redactText(value: string): string {
   return result.length > 4096 ? `${result.slice(0, 4096)}…[TRUNCATED]` : result
 }
 
-export function sanitizeVerificationValue(
+export const sanitizeVerificationValue = (
   value: unknown,
   key = ""
-): VerificationJSON {
+): VerificationJSON => {
   if (
     key !== "secretScanPassed" &&
     (SENSITIVE_KEY.test(key) || SENSITIVE_EXACT_KEY.test(key))
@@ -301,15 +301,13 @@ export function sanitizeVerificationValue(
   return redactText(String(value))
 }
 
-export function resetRedactionCount(): void {
+export const resetRedactionCount = (): void => {
   redactionCount = 0
 }
 
-export function getRedactionCount(): number {
-  return redactionCount
-}
+export const getRedactionCount = (): number => redactionCount
 
-export function scanForSecrets(value: string): string[] {
+export const scanForSecrets = (value: string): string[] => {
   const findings: string[] = []
   for (const pattern of SECRET_PATTERNS) {
     pattern.lastIndex = 0
@@ -320,10 +318,10 @@ export function scanForSecrets(value: string): string[] {
   return findings
 }
 
-export function validateSuiteResult(
+export const validateSuiteResult = (
   value: unknown,
   expectedSuite: string
-): SuiteValidation {
+): SuiteValidation => {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {
       nonInfoChecks: 0,
@@ -402,9 +400,9 @@ export function validateSuiteResult(
   }
 }
 
-export function validateStreamingEvidence(
+export const validateStreamingEvidence = (
   events: readonly Record<string, unknown>[]
-): StreamingValidation {
+): StreamingValidation => {
   const hasMessageDelta = events.some((event) => event.type === "message-delta")
   const hasIntermediate = events.some((event) =>
     ["plan", "reasoning", "command", "file", "tool", "collaboration"].includes(
@@ -445,146 +443,29 @@ export function validateStreamingEvidence(
   }
 }
 
-export function validateInvocationMatrix(
-  records: readonly WorkflowInvocationRecord[],
-  discoveredFiles: readonly string[]
-): MatrixValidation {
-  const expected = buildInvocationMatrix([...discoveredFiles])
-  const pending = records
-    .filter((record) => record.status === "pending")
-    .map((record) => record.id)
-  const skipped = records
-    .filter((record) => record.status === "skipped")
-    .map((record) => record.id)
-  const interrupted = records
-    .filter((record) => record.status === "interrupted")
-    .map((record) => record.id)
-  const visited = new Set(records.flatMap((record) => record.visitedFiles))
-  const unvisited = discoveredFiles.filter((file) => !visited.has(file))
-  const incomplete = expected
-    .filter((planValue) => {
-      const record = records.find((entry) => entry.id === planValue.id)
-      return (
-        record === undefined ||
-        record.status !== "passed" ||
-        record.suite !== planValue.expectedSuite ||
-        record.passed !== true
-      )
-    })
-    .map((planValue) => planValue.id)
-  const reasons = [
-    records.length === expected.length
-      ? null
-      : `expected ${expected.length} invocations, got ${records.length}`,
-    pending.length > 0 ? `pending: ${pending.join(", ")}` : null,
-    skipped.length > 0 ? `skipped: ${skipped.join(", ")}` : null,
-    interrupted.length > 0 ? `interrupted: ${interrupted.join(", ")}` : null,
-    unvisited.length > 0 ? `unvisited: ${unvisited.join(", ")}` : null,
-    incomplete.length > 0 ? `incomplete: ${incomplete.join(", ")}` : null
-  ].filter((reason): reason is string => reason !== null)
-  return {
-    incomplete,
-    interrupted,
-    ok: reasons.length === 0,
-    pending,
-    reason: reasons.length === 0 ? null : reasons.join("; "),
-    skipped,
-    unvisited
-  }
-}
+const plan = (
+  id: string,
+  file: string,
+  expectedSuite: string,
+  mode: WorkflowInvocationPlan["mode"],
+  args?: VerificationJSON,
+  embeddedFiles: string[] = [],
+  resumeLeg?: WorkflowInvocationPlan["resumeLeg"]
+): WorkflowInvocationPlan => ({
+  expectedSuite,
+  file,
+  id,
+  mode,
+  ...(args === undefined ? {} : { args }),
+  ...(resumeLeg === undefined ? {} : { resumeLeg }),
+  embeddedFiles,
+  required: true
+})
 
-export function validateResumeProtocol(
-  r1: { result: unknown; usage: Record<string, unknown>; durationMs?: number },
-  r2: { result: unknown; usage: Record<string, unknown>; durationMs?: number },
-  r3: { result: unknown; usage: Record<string, unknown>; durationMs?: number },
-  journalStartedKeys: string[]
-): { ok: boolean; evidence: VerificationJSON; reason: string | null } {
-  const resultOf = (execution: {
-    result: unknown
-  }): Record<string, unknown> | null => {
-    if (
-      execution.result === null ||
-      typeof execution.result !== "object" ||
-      Array.isArray(execution.result)
-    ) {
-      return null
-    }
-    return execution.result as Record<string, unknown>
-  }
-  const first = resultOf(r1)
-  const replay = resultOf(r2)
-  const changed = resultOf(r3)
-  const firstNonces = nonces(first)
-  const replayNonces = nonces(replay)
-  const changedNonces = nonces(changed)
-  const firstLive = numberValue(r1.usage.liveAgentCount)
-  const replayed = numberValue(r2.usage.replayedAgentCount)
-  const expectedReplayCount = numberValue(r1.usage.agentCount)
-  const evidence = sanitizeVerificationValue({
-    changedBIsFresh:
-      changedNonces.b !== null && changedNonces.b !== firstNonces.b,
-    changedCIsFreshAfterMiss:
-      changedNonces.c !== null && changedNonces.c !== firstNonces.c,
-    journalKeysCoverLiveCalls:
-      journalStartedKeys.length ===
-      firstLive + numberValue(r3.usage.liveAgentCount),
-    journalKeysV3: journalStartedKeys.every((key) => key.startsWith("v3:")),
-    nonces: { r1: firstNonces, r2: replayNonces, r3: changedNonces },
-    replayByteIdentical: JSON.stringify(first) === JSON.stringify(replay),
-    replayScaleDuration:
-      typeof r1.durationMs !== "number" || typeof r2.durationMs !== "number"
-        ? true
-        : r2.durationMs <= Math.max(1500, r1.durationMs * 0.5),
-    replayUsesNoLiveAgents:
-      numberValue(r2.usage.liveAgentCount) === 0 &&
-      numberValue(r2.usage.subagentTokens) === 0 &&
-      replayed === expectedReplayCount,
-    suitesPassed:
-      first?.suite === "parity-12-resume" &&
-      first.passed === true &&
-      replay?.suite === "parity-12-resume" &&
-      replay.passed === true &&
-      changed?.suite === "parity-12-resume" &&
-      changed.passed === true,
-    unchangedAReplayed:
-      changedNonces.a !== null && changedNonces.a === firstNonces.a
-  })
-  const checks = evidence as Record<string, VerificationJSON>
-  const ok = Object.entries(checks).every(
-    ([key, value]) => key === "nonces" || value === true
-  )
-  return {
-    evidence,
-    ok,
-    reason: ok ? null : "resume protocol did not prove exact-prefix memoization"
-  }
-}
-
-function nonces(result: Record<string, unknown> | null): {
-  a: string | null
-  b: string | null
-  c: string | null
-} {
-  const raw = result?.nonces
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    return { a: null, b: null, c: null }
-  }
-  const record = raw as Record<string, unknown>
-  return {
-    a: typeof record.a === "string" ? record.a : null,
-    b: typeof record.b === "string" ? record.b : null,
-    c: typeof record.c === "string" ? record.c : null
-  }
-}
-
-function numberValue(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0
-}
-
-export function buildInvocationMatrix(
+export const buildInvocationMatrix = (
   workflowFiles: string[]
-): WorkflowInvocationPlan[] {
-  return [...workflowFiles].toSorted().flatMap((file) => {
+): WorkflowInvocationPlan[] =>
+  [...workflowFiles].toSorted().flatMap((file) => {
     const suite = file.replace(JAVASCRIPT_EXTENSION, "")
     const id = PARITY_ID.exec(file)?.[1] ?? file
     if (file === "parity-07b-nested-probe.js") {
@@ -643,34 +524,157 @@ export function buildInvocationMatrix(
       )
     ]
   })
-}
 
-function plan(
-  id: string,
-  file: string,
-  expectedSuite: string,
-  mode: WorkflowInvocationPlan["mode"],
-  args?: VerificationJSON,
-  embeddedFiles: string[] = [],
-  resumeLeg?: WorkflowInvocationPlan["resumeLeg"]
-): WorkflowInvocationPlan {
+export const validateInvocationMatrix = (
+  records: readonly WorkflowInvocationRecord[],
+  discoveredFiles: readonly string[]
+): MatrixValidation => {
+  const expected = buildInvocationMatrix([...discoveredFiles])
+  const pending = records
+    .filter((record) => record.status === "pending")
+    .map((record) => record.id)
+  const skipped = records
+    .filter((record) => record.status === "skipped")
+    .map((record) => record.id)
+  const interrupted = records
+    .filter((record) => record.status === "interrupted")
+    .map((record) => record.id)
+  const visited = new Set(records.flatMap((record) => record.visitedFiles))
+  const unvisited = discoveredFiles.filter((file) => !visited.has(file))
+  const incomplete = expected
+    .filter((planValue) => {
+      const record = records.find((entry) => entry.id === planValue.id)
+      return (
+        record === undefined ||
+        record.status !== "passed" ||
+        record.suite !== planValue.expectedSuite ||
+        record.passed !== true
+      )
+    })
+    .map((planValue) => planValue.id)
+  const reasons = [
+    records.length === expected.length
+      ? null
+      : `expected ${expected.length} invocations, got ${records.length}`,
+    pending.length > 0 ? `pending: ${pending.join(", ")}` : null,
+    skipped.length > 0 ? `skipped: ${skipped.join(", ")}` : null,
+    interrupted.length > 0 ? `interrupted: ${interrupted.join(", ")}` : null,
+    unvisited.length > 0 ? `unvisited: ${unvisited.join(", ")}` : null,
+    incomplete.length > 0 ? `incomplete: ${incomplete.join(", ")}` : null
+  ].filter((reason): reason is string => reason !== null)
   return {
-    expectedSuite,
-    file,
-    id,
-    mode,
-    ...(args === undefined ? {} : { args }),
-    ...(resumeLeg === undefined ? {} : { resumeLeg }),
-    embeddedFiles,
-    required: true
+    incomplete,
+    interrupted,
+    ok: reasons.length === 0,
+    pending,
+    reason: reasons.length === 0 ? null : reasons.join("; "),
+    skipped,
+    unvisited
   }
 }
 
-export function summarizeTotals(
+const nonces = (
+  result: Record<string, unknown> | null
+): {
+  a: string | null
+  b: string | null
+  c: string | null
+} => {
+  const raw = result?.nonces
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return { a: null, b: null, c: null }
+  }
+  const record = raw as Record<string, unknown>
+  return {
+    a: typeof record.a === "string" ? record.a : null,
+    b: typeof record.b === "string" ? record.b : null,
+    c: typeof record.c === "string" ? record.c : null
+  }
+}
+
+const numberValue = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) ? value : 0
+
+const resultOf = (execution: {
+  result: unknown
+}): Record<string, unknown> | null => {
+  if (
+    execution.result === null ||
+    typeof execution.result !== "object" ||
+    Array.isArray(execution.result)
+  ) {
+    return null
+  }
+  return execution.result as Record<string, unknown>
+}
+
+export const validateResumeProtocol = (
+  r1: { result: unknown; usage: Record<string, unknown>; durationMs?: number },
+  r2: { result: unknown; usage: Record<string, unknown>; durationMs?: number },
+  r3: { result: unknown; usage: Record<string, unknown>; durationMs?: number },
+  journalStartedKeys: string[]
+): { ok: boolean; evidence: VerificationJSON; reason: string | null } => {
+  const first = resultOf(r1)
+  const replay = resultOf(r2)
+  const changed = resultOf(r3)
+  const firstNonces = nonces(first)
+  const replayNonces = nonces(replay)
+  const changedNonces = nonces(changed)
+  const firstLive = numberValue(r1.usage.liveAgentCount)
+  const replayed = numberValue(r2.usage.replayedAgentCount)
+  const expectedReplayCount = numberValue(r1.usage.agentCount)
+  const evidence = sanitizeVerificationValue({
+    changedBIsFresh:
+      changedNonces.b !== null && changedNonces.b !== firstNonces.b,
+    changedCIsFreshAfterMiss:
+      changedNonces.c !== null && changedNonces.c !== firstNonces.c,
+    journalKeysCoverLiveCalls:
+      journalStartedKeys.length ===
+      firstLive + numberValue(r3.usage.liveAgentCount),
+    journalKeysV3: journalStartedKeys.every((key) => key.startsWith("v3:")),
+    nonces: { r1: firstNonces, r2: replayNonces, r3: changedNonces },
+    replayByteIdentical: JSON.stringify(first) === JSON.stringify(replay),
+    replayScaleDuration:
+      typeof r1.durationMs !== "number" || typeof r2.durationMs !== "number"
+        ? true
+        : r2.durationMs <= Math.max(1500, r1.durationMs * 0.5),
+    replayUsesNoLiveAgents:
+      numberValue(r2.usage.liveAgentCount) === 0 &&
+      numberValue(r2.usage.subagentTokens) === 0 &&
+      replayed === expectedReplayCount,
+    suitesPassed:
+      first?.suite === "parity-12-resume" &&
+      first.passed === true &&
+      replay?.suite === "parity-12-resume" &&
+      replay.passed === true &&
+      changed?.suite === "parity-12-resume" &&
+      changed.passed === true,
+    unchangedAReplayed:
+      changedNonces.a !== null && changedNonces.a === firstNonces.a
+  })
+  const checks = evidence as Record<string, VerificationJSON>
+  const ok = Object.entries(checks).every(
+    ([key, value]) => key === "nonces" || value === true
+  )
+  return {
+    evidence,
+    ok,
+    reason: ok ? null : "resume protocol did not prove exact-prefix memoization"
+  }
+}
+
+const emptyModelTotals = (): VerificationModelTotals => ({
+  liveCalls: 0,
+  logicalCalls: 0,
+  replayedCalls: 0,
+  subagentTokens: 0
+})
+
+export const summarizeTotals = (
   workflowFiles: string[],
   invocations: WorkflowInvocationRecord[],
   auxiliaryUsage: VerificationJSON[] = []
-): VerificationTotals {
+): VerificationTotals => {
   const totals = {
     absorbedAgentFailures: invocations.reduce(
       (sum, entry) =>
@@ -739,49 +743,40 @@ export function summarizeTotals(
   return totals
 }
 
-function emptyModelTotals(): VerificationModelTotals {
-  return { liveCalls: 0, logicalCalls: 0, replayedCalls: 0, subagentTokens: 0 }
-}
-
-export function makeInvocationRecord(
+export const makeInvocationRecord = (
   planValue: WorkflowInvocationPlan
-): WorkflowInvocationRecord {
-  return {
-    ...planValue,
-    checks: { nonInfo: 0, nonInfoFailures: [], total: 0 },
-    durationMs: 0,
-    error: null,
-    eventCount: 0,
-    failures: [],
-    journalPath: null,
-    passed: null,
-    result: null,
-    runId: null,
-    status: "pending",
-    suite: null,
-    usage: {},
-    visitedFiles: []
-  }
-}
+): WorkflowInvocationRecord => ({
+  ...planValue,
+  checks: { nonInfo: 0, nonInfoFailures: [], total: 0 },
+  durationMs: 0,
+  error: null,
+  eventCount: 0,
+  failures: [],
+  journalPath: null,
+  passed: null,
+  result: null,
+  runId: null,
+  status: "pending",
+  suite: null,
+  usage: {},
+  visitedFiles: []
+})
 
-export function eventAllowlist(): string[] {
-  return Object.keys(EVENT_FIELDS)
-}
+export const eventAllowlist = (): string[] => Object.keys(EVENT_FIELDS)
 
-export async function appendVerificationEvent(
+export const appendVerificationEvent = async (
   eventsPath: string,
   type: string,
   payload: Record<string, unknown> = {}
-): Promise<void> {
+): Promise<void> => {
   const fields = EVENT_FIELDS[type]
   if (!fields) {
     return
   }
   let sequence = 0
   try {
-    sequence = (await readFile(eventsPath, "utf-8"))
-      .split("\n")
-      .filter(Boolean).length
+    const existing = await readFile(eventsPath, "utf-8")
+    sequence = existing.split("\n").filter(Boolean).length
   } catch {
     sequence = 0
   }
@@ -801,6 +796,20 @@ export async function appendVerificationEvent(
   await appendFile(eventsPath, `${JSON.stringify(event)}\n`)
 }
 
+const appendEventLine = async (
+  eventsPath: string,
+  event: unknown,
+  writeErrors: string[]
+): Promise<void> => {
+  try {
+    await appendFile(eventsPath, `${JSON.stringify(event)}\n`)
+  } catch (error) {
+    writeErrors.push(
+      redactText(error instanceof Error ? error.message : String(error))
+    )
+  }
+}
+
 export class VerificationArtifactWriter {
   readonly verifierRunId: string
   readonly directory: string
@@ -817,8 +826,8 @@ export class VerificationArtifactWriter {
       "verification",
       verifierRunId
     )
-    this.reportPath = join(this.directory, "report.json")
-    this.eventsPath = join(this.directory, "events.jsonl")
+    this.reportPath = path.join(this.directory, "report.json")
+    this.eventsPath = path.join(this.directory, "events.jsonl")
   }
 
   async open(): Promise<void> {
@@ -844,13 +853,9 @@ export class VerificationArtifactWriter {
           ])
       )
     }
-    this.writeTail = this.writeTail
-      .then(() => appendFile(this.eventsPath, `${JSON.stringify(event)}\n`))
-      .catch((error: unknown) => {
-        this.writeErrors.push(
-          redactText(error instanceof Error ? error.message : String(error))
-        )
-      })
+    this.writeTail = this.writeTail.then(() =>
+      appendEventLine(this.eventsPath, event, this.writeErrors)
+    )
   }
 
   async flush(): Promise<void> {
@@ -868,9 +873,9 @@ export class VerificationArtifactWriter {
   }
 }
 
-export function normalizedAgentEventPayload(
+export const normalizedAgentEventPayload = (
   event: Record<string, unknown>
-): Record<string, unknown> {
+): Record<string, unknown> => {
   const allowed = EVENT_FIELDS["workflow.agent.event"] ?? []
   return Object.fromEntries(
     allowed
@@ -879,20 +884,22 @@ export function normalizedAgentEventPayload(
   )
 }
 
-export async function readJSONFile<T>(path: string): Promise<T> {
-  return JSON.parse(await readFile(path, "utf-8")) as T
-}
+export const readJSONFile = async <T>(filePath: string): Promise<T> =>
+  JSON.parse(await readFile(filePath, "utf-8")) as T
 
-export async function sha256File(path: string): Promise<string> {
-  return createHash("sha256")
-    .update(await readFile(path))
+export const sha256File = async (filePath: string): Promise<string> =>
+  createHash("sha256")
+    .update(await readFile(filePath))
     .digest("hex")
-}
 
-export async function validateBrowserProof(
+export const validateBrowserProof = async (
   proofPath: string,
   repository = process.cwd()
-): Promise<{ ok: boolean; proof: BrowserProof | null; reason: string | null }> {
+): Promise<{
+  ok: boolean
+  proof: BrowserProof | null
+  reason: string | null
+}> => {
   try {
     const proofSource = await readFile(proofPath, "utf-8")
     if (scanForSecrets(proofSource).length > 0) {
@@ -939,7 +946,7 @@ export async function validateBrowserProof(
         reason: "browser proof viewport is below the desktop proof minimum"
       }
     }
-    const reportPath = resolve(proof.reportPath)
+    const reportPath = path.resolve(proof.reportPath)
     const verificationRunRoot = workflowRunDirectory(
       repository,
       "verification",
@@ -969,26 +976,24 @@ export async function validateBrowserProof(
   }
 }
 
-export async function scanArtifactFiles(
+export const scanArtifactFiles = async (
   paths: string[]
-): Promise<{ passed: boolean; findings: string[] }> {
-  const findings = (
-    await Promise.all(
-      paths.map(async (path) => {
-        try {
-          return scanForSecrets(await readFile(path, "utf-8"))
-        } catch {
-          return [`unreadable:${relative(process.cwd(), path)}`]
-        }
-      })
-    )
-  ).flat()
+): Promise<{ passed: boolean; findings: string[] }> => {
+  const fileFindings = await Promise.all(
+    paths.map(async (filePath) => {
+      try {
+        return scanForSecrets(await readFile(filePath, "utf-8"))
+      } catch {
+        return [`unreadable:${path.relative(process.cwd(), filePath)}`]
+      }
+    })
+  )
+  const findings = fileFindings.flat()
   return { findings: [...new Set(findings)], passed: findings.length === 0 }
 }
 
-export function newVerifierRunId(): string {
-  return `phase6-${new Date()
+export const newVerifierRunId = (): string =>
+  `phase6-${new Date()
     .toISOString()
-    .replaceAll(/[^0-9]/g, "")
+    .replaceAll(/[^0-9]/gu, "")
     .slice(0, 14)}-${randomUUID()}`
-}
