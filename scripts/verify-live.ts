@@ -10,7 +10,7 @@ import {
   writeFile
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { basename, join, resolve } from "node:path"
+import path from "node:path"
 import { promisify } from "node:util"
 
 import type {
@@ -58,16 +58,17 @@ import type {
 } from "../src/verification.js"
 import { workflowRunsDirectory } from "../src/workflow-storage.js"
 import { checkMirror } from "./mirror.js"
+import type { MirrorReport } from "./mirror.js"
 
 const execFileAsync = promisify(execFile)
-const repository = resolve(process.cwd())
-const workflowDirectory = join(repository, ".codex", "workflows")
+const repository = path.resolve(process.cwd())
+const workflowDirectory = path.join(repository, ".codex", "workflows")
 const runsDirectory = workflowRunsDirectory(repository, "verification")
-const INTERRUPTED_PATTERN = /interrupt|cancel/i
-const INTERRUPT_PATTERN = /interrupt/i
+const INTERRUPTED_PATTERN = /interrupt|cancel/iu
+const INTERRUPT_PATTERN = /interrupt/iu
 const OFFLINE_TOTALS_PATTERN =
-  /Offline tests: (\d+) pass, (\d+) fail, (\d+) expect\(\) calls/
-const REQUIREMENT_ID_PATTERN = /^R\d+$/
+  /Offline tests: (?<passed>\d+) pass, (?<failed>\d+) fail, (?<assertions>\d+) expect\(\) calls/u
+const REQUIREMENT_ID_PATTERN = /^R\d+$/u
 
 type CommandResult = {
   command: string
@@ -87,11 +88,11 @@ type InvocationRun = {
   record: WorkflowInvocationRecord
 }
 
-async function runCommand(
+const runCommand = async (
   command: string,
   args: string[],
   cwd = repository
-): Promise<CommandResult> {
+): Promise<CommandResult> => {
   try {
     const result = await execFileAsync(command, args, {
       cwd,
@@ -118,7 +119,9 @@ async function runCommand(
   }
 }
 
-async function discoverDirectWorkflows(directory: string): Promise<string[]> {
+const discoverDirectWorkflows = async (
+  directory: string
+): Promise<string[]> => {
   const fdResult = await runCommand("fd", [
     "-H",
     "-I",
@@ -136,7 +139,7 @@ async function discoverDirectWorkflows(directory: string): Promise<string[]> {
       .split("\n")
       .map((line) => line.trim())
       .filter(Boolean)
-      .map((path) => basename(path))
+      .map((file) => path.basename(file))
       .toSorted()
   }
   const entries = await readdir(directory, { withFileTypes: true })
@@ -146,12 +149,12 @@ async function discoverDirectWorkflows(directory: string): Promise<string[]> {
     .toSorted()
 }
 
-async function runInvocation(
+const runInvocation = async (
   plan: WorkflowInvocationPlan,
   writer: VerificationArtifactWriter,
   client: AppServerClient,
   resumeRunId: string
-): Promise<InvocationRun> {
+): Promise<InvocationRun> => {
   const record = makeInvocationRecord(plan)
   const started = Date.now()
   writer.appendEvent("verification.invocation.started", {
@@ -162,13 +165,13 @@ async function runInvocation(
   })
   let execution: WorkflowExecution | null = null
   try {
-    const path = join(workflowDirectory, plan.file)
-    const source = await readFile(path, "utf-8")
+    const workflowPath = path.join(workflowDirectory, plan.file)
+    const source = await readFile(workflowPath, "utf-8")
     const isResume = plan.resumeLeg !== undefined
     const options: WorkflowExecutionOptions = {
       appServer: client,
       cwd: repository,
-      fileName: path,
+      fileName: workflowPath,
       onAgentEvent: (event) =>
         writer.appendEvent(
           "workflow.agent.event",
@@ -176,7 +179,7 @@ async function runInvocation(
             event as unknown as Record<string, unknown>
           )
         ),
-      runDirectory: join(
+      runDirectory: path.join(
         runsDirectory,
         isResume ? resumeRunId : `${writer.verifierRunId}-${plan.id}`
       ),
@@ -213,13 +216,13 @@ async function runInvocation(
   return { execution, record }
 }
 
-function fillRecordFromExecution(
+const fillRecordFromExecution = (
   record: WorkflowInvocationRecord,
   execution: WorkflowExecution,
   validation: SuiteValidation,
   started: number,
   plan: WorkflowInvocationPlan
-): void {
+): void => {
   record.status = validation.ok ? "passed" : "failed"
   record.runId = execution.workflowRunId
   record.suite = validation.suite
@@ -243,7 +246,7 @@ function fillRecordFromExecution(
   }
 }
 
-function suiteCheckCount(value: unknown): number {
+const suiteCheckCount = (value: unknown): number => {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return 0
   }
@@ -251,7 +254,7 @@ function suiteCheckCount(value: unknown): number {
   return Array.isArray(checks) ? checks.length : 0
 }
 
-function embeddedProbePassed(value: unknown, file: string): boolean {
+const embeddedProbePassed = (value: unknown, file: string): boolean => {
   if (
     file !== "parity-07b-nested-probe.js" ||
     value === null ||
@@ -275,16 +278,16 @@ function embeddedProbePassed(value: unknown, file: string): boolean {
   )
 }
 
-function isInterruptedError(error: unknown): boolean {
+const isInterruptedError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error)
   return INTERRUPTED_PATTERN.test(message)
 }
 
-async function runR9Probe(
+const runR9Probe = async (
   client: AppServerClient,
   writer: VerificationArtifactWriter,
   runId: string
-): Promise<ProbeResult> {
+): Promise<ProbeResult> => {
   const source = `
 export const meta = { name: 'phase-6-r9', description: 'Phase 6 streaming probe' }
 return await agent('Give one short progress update. Use the Bash tool to run: printf phase6-stream-tool. Then return exactly phase6-stream-ok.', { model: 'gpt-5.6-luna', label: 'phase6:r9-stream', phase: 'R9' })
@@ -377,10 +380,10 @@ return await agent('Give one short progress update. Use the Bash tool to run: pr
   }
 }
 
-function hasR9Attribution(
+const hasR9Attribution = (
   events: AppServerNormalizedEvent[],
   runId: string
-): boolean {
+): boolean => {
   const turnApplicable = events.filter(
     (event) =>
       event.method !== "thread/start" && !event.method.startsWith("mcpServer/")
@@ -400,23 +403,20 @@ function hasR9Attribution(
   )
 }
 
-function r9EvidencePassed(values: Record<string, VerificationJSON>): boolean {
-  return (
-    values.messageDeltaBeforeTerminal === true &&
-    values.intermediateCategoryBeforeTerminal === true &&
-    values.messageObservedWhileRunning === true &&
-    values.intermediateObservedWhileRunning === true &&
-    values.authoritativeMessageBeforeTerminal === true &&
-    values.lifecycleOrdered === true &&
-    values.attribution === true &&
-    values.terminalUsagePresent === true &&
-    values.itemAttributionPresent === true &&
-    typeof values.result === "string" &&
-    values.result.includes("phase6-stream-ok")
-  )
-}
+const r9EvidencePassed = (values: Record<string, VerificationJSON>): boolean =>
+  values.messageDeltaBeforeTerminal === true &&
+  values.intermediateCategoryBeforeTerminal === true &&
+  values.messageObservedWhileRunning === true &&
+  values.intermediateObservedWhileRunning === true &&
+  values.authoritativeMessageBeforeTerminal === true &&
+  values.lifecycleOrdered === true &&
+  values.attribution === true &&
+  values.terminalUsagePresent === true &&
+  values.itemAttributionPresent === true &&
+  typeof values.result === "string" &&
+  values.result.includes("phase6-stream-ok")
 
-function lifecycleOrdered(events: AppServerNormalizedEvent[]): boolean {
+const lifecycleOrdered = (events: AppServerNormalizedEvent[]): boolean => {
   const threadStart = events.findIndex(
     (event) =>
       event.type === "lifecycle" &&
@@ -433,19 +433,17 @@ function lifecycleOrdered(events: AppServerNormalizedEvent[]): boolean {
   return threadStart !== -1 && turnStart > threadStart && terminal > turnStart
 }
 
-async function runR10Probe(
+const runR10Probe = async (
   client: AppServerClient,
   writer: VerificationArtifactWriter,
   runId: string
-): Promise<ProbeResult> {
+): Promise<ProbeResult> => {
   const steerSource = `
 export const meta = { name: 'phase-6-r10-steer', description: 'Phase 6 steering probe' }
 return await agent('Start with one progress update, then wait for a verifier instruction before completing.', { model: 'gpt-5.6-luna', label: 'phase6:r10-steer', phase: 'R10' })
 `
-  let resolveHandle!: (handle: AppServerAgentHandle) => void
-  const handleReady = new Promise<AppServerAgentHandle>((resolvePromise) => {
-    resolveHandle = resolvePromise
-  })
+  const { promise: handleReady, resolve: resolveHandle } =
+    Promise.withResolvers<AppServerAgentHandle>()
   const steerExecutionPromise = runWorkflowScript(steerSource, {
     appServer: client,
     cwd: repository,
@@ -486,10 +484,8 @@ return await parallel([
 ])
 `
   const handles = new Map<string, AppServerAgentHandle>()
-  let resolveSiblings!: () => void
-  const siblingsReady = new Promise<void>((resolvePromise) => {
-    resolveSiblings = resolvePromise
-  })
+  const { promise: siblingsReady, resolve: resolveSiblings } =
+    Promise.withResolvers<undefined>()
   const siblingExecutionPromise = runWorkflowScript(siblingSource, {
     appServer: client,
     cwd: repository,
@@ -504,7 +500,7 @@ return await parallel([
         handles.set(handle.label, handle)
       }
       if (handles.size === 2) {
-        resolveSiblings()
+        resolveSiblings(undefined)
       }
     },
     workflowRunId: `${runId}-siblings`
@@ -596,7 +592,7 @@ return await parallel([
     journalPaths: [
       steerExecution.journalPath,
       siblingExecution.journalPath
-    ].filter((path): path is string => path !== null),
+    ].filter((value): value is string => value !== null),
     passed,
     usage: [
       sanitizeVerificationValue(steerExecution.usage),
@@ -605,140 +601,209 @@ return await parallel([
   }
 }
 
-function withProbeTimeout<T>(
+const withProbeTimeout = <T>(
   promise: Promise<T>,
   label: string,
   timeoutMs = 180_000
-): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`${label} timed out after ${timeoutMs}ms`)),
-      timeoutMs
-    )
-  })
+): Promise<T> => {
+  const { promise: timeout, reject } = Promise.withResolvers<never>()
+  const timer = setTimeout(
+    () => reject(new Error(`${label} timed out after ${timeoutMs}ms`)),
+    timeoutMs
+  )
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
 }
 
-function waitForEvent(
+const noop = (): void => {
+  /* empty */
+}
+
+const waitForEvent = (
   handle: AppServerAgentHandle,
   predicate: (event: AppServerNormalizedEvent) => boolean,
   timeoutMs = 180_000
-): Promise<AppServerNormalizedEvent> {
-  return new Promise((resolvePromise, reject) => {
-    let unsubscribe: () => void = () => {
-      /* empty */
-    }
-    const timer = setTimeout(() => {
-      unsubscribe()
-      reject(
-        new Error(
-          `timed out waiting for R10 intermediate event after ${timeoutMs}ms`
-        )
+): Promise<AppServerNormalizedEvent> => {
+  const { promise, resolve, reject } =
+    Promise.withResolvers<AppServerNormalizedEvent>()
+  // subscribe() replays history synchronously, so the listener can run before
+  // the real unsubscribe is assigned; it must see a callable no-op then.
+  let unsubscribe: () => void = noop
+  const timer = setTimeout(() => {
+    unsubscribe()
+    reject(
+      new Error(
+        `timed out waiting for R10 intermediate event after ${timeoutMs}ms`
       )
-    }, timeoutMs)
-    unsubscribe = handle.subscribe((event) => {
-      if (!predicate(event)) {
-        return
-      }
-      clearTimeout(timer)
-      unsubscribe()
-      resolvePromise(event)
+    )
+  }, timeoutMs)
+  unsubscribe = handle.subscribe((event) => {
+    if (!predicate(event)) {
+      return
+    }
+    clearTimeout(timer)
+    unsubscribe()
+    resolve(event)
+  })
+  return promise
+}
+
+type LiveSweepState = {
+  clientInfo: Record<string, VerificationJSON>
+  protocolEvidence: VerificationJSON
+  r9: ProbeResult
+  r10: ProbeResult
+  resumeEvidence: VerificationJSON
+  resumePassed: boolean
+}
+
+type FreshSweepInputs = {
+  discovered: string[]
+  live: LiveSweepState
+  matrix: WorkflowInvocationPlan[]
+  mirror: MirrorReport
+  offline: CommandResult
+  offlineTests: ReturnType<typeof parseOfflineTotals>
+  records: WorkflowInvocationRecord[]
+  totals: ReturnType<typeof summarizeTotals>
+}
+
+const pendingProbe = (): ProbeResult => ({
+  evidence: { status: "pending" },
+  journalPaths: [],
+  passed: false,
+  usage: []
+})
+
+const runProbeSafely = async (
+  probe: () => Promise<ProbeResult>
+): Promise<ProbeResult> => {
+  try {
+    return await probe()
+  } catch (error) {
+    return {
+      evidence: {
+        error: redactText(
+          error instanceof Error ? error.message : String(error)
+        )
+      },
+      journalPaths: [],
+      passed: false,
+      usage: []
+    }
+  }
+}
+
+const generateProtocolEvidence = async (
+  state: LiveSweepState,
+  commands: string[]
+): Promise<void> => {
+  const tempProtocolDirectory = await mkdtemp(
+    path.join(tmpdir(), "gpt-workflow-app-server-protocol-")
+  )
+  try {
+    const generated = await runCommand("codex", [
+      "app-server",
+      "generate-ts",
+      "--experimental",
+      "--out",
+      tempProtocolDirectory
+    ])
+    commands.push(generated.command)
+    const generatedFiles = await countFiles(tempProtocolDirectory)
+    const protocolTypecheck =
+      generated.exitCode === 0
+        ? await typecheckGeneratedProtocol(tempProtocolDirectory)
+        : {
+            command: "protocol compatibility typecheck",
+            exitCode: 1,
+            output: "generation failed"
+          }
+    commands.push(protocolTypecheck.command)
+    state.protocolEvidence = sanitizeVerificationValue({
+      exitCode: generated.exitCode,
+      generatedFiles,
+      typecheckExitCode: protocolTypecheck.exitCode
     })
+  } finally {
+    await rm(tempProtocolDirectory, { force: true, recursive: true })
+  }
+}
+
+const recordClientInfo = (
+  clientInfo: Record<string, VerificationJSON>,
+  client: AppServerClient
+): void => {
+  clientInfo.codexVersion = client.initializeResult.userAgent
+  clientInfo.platformFamily = client.initializeResult.platformFamily
+  clientInfo.platformOs = client.initializeResult.platformOs
+  clientInfo.models = client.discoveredModels.map((model) => model.id)
+  clientInfo.modelListPages = client.modelListPages
+}
+
+const applyResumeProof = async (
+  state: LiveSweepState,
+  invocationRuns: InvocationRun[]
+): Promise<void> => {
+  const r1 = invocationRuns.find((entry) => entry.record.id === "12-R1")
+  const r2 = invocationRuns.find((entry) => entry.record.id === "12-R2")
+  const r3 = invocationRuns.find((entry) => entry.record.id === "12-R3")
+  if (!(r1 && r2 && r3)) {
+    return
+  }
+  const { journalPath } = r3.record
+  const journalKeys =
+    journalPath === null ? [] : await readJournalStartedKeys(journalPath)
+  const proof = validateResumeProtocol(
+    {
+      durationMs: r1.record.durationMs,
+      result: r1.record.result,
+      usage: r1.record.usage as Record<string, unknown>
+    },
+    {
+      durationMs: r2.record.durationMs,
+      result: r2.record.result,
+      usage: r2.record.usage as Record<string, unknown>
+    },
+    {
+      durationMs: r3.record.durationMs,
+      result: r3.record.result,
+      usage: r3.record.usage as Record<string, unknown>
+    },
+    journalKeys
+  )
+  state.resumePassed =
+    proof.ok &&
+    r1.record.status === "passed" &&
+    r2.record.status === "passed" &&
+    r3.record.status === "passed"
+  state.resumeEvidence = sanitizeVerificationValue({
+    journalPath,
+    journalStartedKeys: journalKeys,
+    protocol: proof.evidence
   })
 }
 
-async function runFreshSweep(): Promise<{
-  exitCode: number
-  reportPath: string
-  report: VerificationReport
-}> {
-  resetRedactionCount()
-  const runId = newVerifierRunId()
-  const writer = new VerificationArtifactWriter(runId, repository)
-  await writer.open()
-  const startedAt = new Date().toISOString()
-  writer.appendEvent("verification.started", {
-    phase: "fresh",
-    verifierRunId: runId
-  })
-  const commands: string[] = []
-  const offline = await runCommand("bun", ["scripts/verify-offline.ts"])
-  commands.push(offline.command)
-  const offlineTests = parseOfflineTotals(offline.output)
-  commands.push("just verify")
-  const discovered = await discoverDirectWorkflows(workflowDirectory).catch(
-    () => [] as string[]
-  )
-  const matrix = buildInvocationMatrix(discovered)
-  const mirror = await checkMirror({
-    sourceDirectory: join(repository, ".claude", "workflows"),
-    targetDirectory: workflowDirectory
-  }).catch((error) => ({
-    compared: 0,
-    discovered: 0,
-    drifted: [],
-    extra: [],
-    missing: [
-      redactText(error instanceof Error ? error.message : String(error))
-    ],
-    target: 0
-  }))
-  const clientInfo: Record<string, VerificationJSON> = {}
-  const conditions: VerificationCondition[] = []
-  const niceToHave: VerificationCondition[] = []
-  const invocationRuns: InvocationRun[] = matrix.map((plan) => ({
-    execution: null,
-    record: makeInvocationRecord(plan)
-  }))
+// Every step records into `state` as it goes, so a failure part-way through
+// still leaves the evidence gathered before it for the report.
+const runLiveSweep = async (
+  runId: string,
+  writer: VerificationArtifactWriter,
+  matrix: WorkflowInvocationPlan[],
+  invocationRuns: InvocationRun[],
+  commands: string[]
+): Promise<LiveSweepState> => {
+  const state: LiveSweepState = {
+    clientInfo: {},
+    protocolEvidence: { status: "pending" },
+    r10: pendingProbe(),
+    r9: pendingProbe(),
+    resumeEvidence: { status: "pending" },
+    resumePassed: false
+  }
   let client: AppServerClient | undefined
-  let protocolEvidence: VerificationJSON = { status: "pending" }
-  let r9: ProbeResult = {
-    evidence: { status: "pending" },
-    journalPaths: [],
-    passed: false,
-    usage: []
-  }
-  let r10: ProbeResult = {
-    evidence: { status: "pending" },
-    journalPaths: [],
-    passed: false,
-    usage: []
-  }
-  let resumeEvidence: VerificationJSON = { status: "pending" }
-  let resumePassed = false
   try {
-    const tempProtocolDirectory = await mkdtemp(
-      join(tmpdir(), "gpt-workflow-app-server-protocol-")
-    )
-    try {
-      const generated = await runCommand("codex", [
-        "app-server",
-        "generate-ts",
-        "--experimental",
-        "--out",
-        tempProtocolDirectory
-      ])
-      commands.push(generated.command)
-      const generatedFiles = await countFiles(tempProtocolDirectory)
-      const protocolTypecheck =
-        generated.exitCode === 0
-          ? await typecheckGeneratedProtocol(tempProtocolDirectory)
-          : {
-              command: "protocol compatibility typecheck",
-              exitCode: 1,
-              output: "generation failed"
-            }
-      commands.push(protocolTypecheck.command)
-      protocolEvidence = sanitizeVerificationValue({
-        exitCode: generated.exitCode,
-        generatedFiles,
-        typecheckExitCode: protocolTypecheck.exitCode
-      })
-    } finally {
-      await rm(tempProtocolDirectory, { force: true, recursive: true })
-    }
-    client = await AppServerClient.connect({
+    await generateProtocolEvidence(state, commands)
+    const connected = await AppServerClient.connect({
       clientInfo: {
         name: "gpt-workflow-phase6",
         title: "GPT Workflow Phase 6 Verifier",
@@ -747,39 +812,14 @@ async function runFreshSweep(): Promise<{
       cwd: repository,
       requiredModels: REQUIRED_APP_SERVER_MODELS
     })
-    clientInfo.codexVersion = client.initializeResult.userAgent
-    clientInfo.platformFamily = client.initializeResult.platformFamily
-    clientInfo.platformOs = client.initializeResult.platformOs
-    clientInfo.models = client.discoveredModels.map((model) => model.id)
-    clientInfo.modelListPages = client.modelListPages
-    try {
-      r9 = await runR9Probe(client, writer, `${runId}-r9`)
-    } catch (error) {
-      r9 = {
-        evidence: {
-          error: redactText(
-            error instanceof Error ? error.message : String(error)
-          )
-        },
-        journalPaths: [],
-        passed: false,
-        usage: []
-      }
-    }
-    try {
-      r10 = await runR10Probe(client, writer, `${runId}-r10`)
-    } catch (error) {
-      r10 = {
-        evidence: {
-          error: redactText(
-            error instanceof Error ? error.message : String(error)
-          )
-        },
-        journalPaths: [],
-        passed: false,
-        usage: []
-      }
-    }
+    client = connected
+    recordClientInfo(state.clientInfo, connected)
+    state.r9 = await runProbeSafely(() =>
+      runR9Probe(connected, writer, `${runId}-r9`)
+    )
+    state.r10 = await runProbeSafely(() =>
+      runR10Probe(connected, writer, `${runId}-r10`)
+    )
     const resumeRunId = `${runId}-resume`
     // Resume legs must run sequentially against the same workflow run ID.
     for (const [index, plan] of matrix.entries()) {
@@ -787,65 +827,31 @@ async function runFreshSweep(): Promise<{
       invocationRuns[index] = await runInvocation(
         plan,
         writer,
-        client,
+        connected,
         resumeRunId
       )
     }
-    const r1 = invocationRuns.find((entry) => entry.record.id === "12-R1")
-    const r2 = invocationRuns.find((entry) => entry.record.id === "12-R2")
-    const r3 = invocationRuns.find((entry) => entry.record.id === "12-R3")
-    if (r1 && r2 && r3) {
-      const { journalPath } = r3.record
-      const journalKeys =
-        journalPath === null ? [] : await readJournalStartedKeys(journalPath)
-      const proof = validateResumeProtocol(
-        {
-          durationMs: r1.record.durationMs,
-          result: r1.record.result,
-          usage: r1.record.usage as Record<string, unknown>
-        },
-        {
-          durationMs: r2.record.durationMs,
-          result: r2.record.result,
-          usage: r2.record.usage as Record<string, unknown>
-        },
-        {
-          durationMs: r3.record.durationMs,
-          result: r3.record.result,
-          usage: r3.record.usage as Record<string, unknown>
-        },
-        journalKeys
-      )
-      resumePassed =
-        proof.ok &&
-        r1.record.status === "passed" &&
-        r2.record.status === "passed" &&
-        r3.record.status === "passed"
-      resumeEvidence = sanitizeVerificationValue({
-        journalPath,
-        journalStartedKeys: journalKeys,
-        protocol: proof.evidence
-      })
-    }
+    await applyResumeProof(state, invocationRuns)
   } catch (error) {
     const reason = redactText(
       error instanceof Error ? error.message : String(error)
     )
-    clientInfo.error = reason
+    state.clientInfo.error = reason
   } finally {
     await client?.close().catch((error: unknown) => {
-      clientInfo.closeError = redactText(
+      state.clientInfo.closeError = redactText(
         error instanceof Error ? error.message : String(error)
       )
     })
   }
+  return state
+}
 
-  const records = invocationRuns.map((entry) => entry.record)
-  const matrixTotals = summarizeTotals(discovered, records)
-  const totals = summarizeTotals(discovered, records, [
-    ...r9.usage,
-    ...r10.usage
-  ])
+const addFoundationConditions = (
+  conditions: VerificationCondition[],
+  { live, mirror, offline, offlineTests }: FreshSweepInputs
+): void => {
+  const { clientInfo, protocolEvidence } = live
   const models = Array.isArray(clientInfo.models) ? clientInfo.models : []
   const offlinePassed = offline.exitCode === 0
   addCondition(conditions, "R1", justfileContract() && offlinePassed, {
@@ -892,15 +898,16 @@ async function runFreshSweep(): Promise<{
     offlineTests,
     source: "bun scripts/verify-offline.ts (typecheck + tests + mirror)"
   })
+}
+
+const addWorktreeCondition = (
+  conditions: VerificationCondition[],
+  { offline, records }: FreshSweepInputs,
+  worktreeList: CommandResult
+): void => {
+  const offlinePassed = offline.exitCode === 0
   const composition = records.find((entry) => entry.id === "07")
   const worktree = records.find((entry) => entry.id === "09")
-  const worktreeList = await runCommand("git", [
-    "-C",
-    repository,
-    "worktree",
-    "list",
-    "--porcelain"
-  ])
   const cleanWorktreeRemoved =
     worktree?.runId !== null &&
     worktree?.runId !== undefined &&
@@ -919,6 +926,12 @@ async function runFreshSweep(): Promise<{
       worktree: worktree?.status ?? "pending"
     }
   )
+}
+
+const addModelCoverageCondition = (
+  conditions: VerificationCondition[],
+  { records, totals }: FreshSweepInputs
+): void => {
   const lunaObserved = totals.luna.logicalCalls > 0
   const terraObserved = totals.terra.logicalCalls > 0
   addCondition(
@@ -936,6 +949,22 @@ async function runFreshSweep(): Promise<{
       textSuite: records.find((entry) => entry.id === "01")?.status ?? "pending"
     }
   )
+}
+
+const addProbeAndMatrixConditions = (
+  conditions: VerificationCondition[],
+  {
+    discovered,
+    live,
+    matrix,
+    offline,
+    offlineTests,
+    records,
+    totals
+  }: FreshSweepInputs,
+  matrixTotals: ReturnType<typeof summarizeTotals>
+): void => {
+  const { r9, r10, resumeEvidence, resumePassed } = live
   addCondition(conditions, "R9", r9.passed, r9.evidence)
   addCondition(conditions, "R10", r10.passed, r10.evidence)
   addCondition(conditions, "R11", resumePassed, resumeEvidence)
@@ -972,14 +1001,17 @@ async function runFreshSweep(): Promise<{
     },
     "pending"
   )
-  addCondition(conditions, "R14", offlinePassed, {
+  addCondition(conditions, "R14", offline.exitCode === 0, {
     offlineExitCode: offline.exitCode,
     offlineTests,
     source: "temporary-fixture negative controls in offline tests"
   })
-  const _collaboration =
-    records.some((entry) => entry.eventCount > 0) &&
-    records.some((entry) => entry.result !== null)
+}
+
+const addNiceToHaveConditions = (
+  niceToHave: VerificationCondition[],
+  { live }: FreshSweepInputs
+): void => {
   addCondition(
     niceToHave,
     "N1",
@@ -1001,7 +1033,127 @@ async function runFreshSweep(): Promise<{
     },
     "skipped"
   )
-  addCondition(niceToHave, "N3", resumePassed, { resume: resumeEvidence })
+  addCondition(niceToHave, "N3", live.resumePassed, {
+    resume: live.resumeEvidence
+  })
+}
+
+const scanFreshArtifacts = async (
+  report: VerificationReport,
+  writer: VerificationArtifactWriter,
+  { live, records }: FreshSweepInputs
+): Promise<void> => {
+  const artifactCandidates = [
+    ...new Set([
+      writer.reportPath,
+      writer.eventsPath,
+      ...records.flatMap((record) =>
+        record.journalPath === null ? [] : [record.journalPath]
+      ),
+      ...live.r9.journalPaths,
+      ...live.r10.journalPaths
+    ])
+  ]
+  const artifactFiles = await existingArtifactPaths(artifactCandidates)
+  let scan = await scanArtifactFiles(artifactFiles)
+  const r13 = report.conditions.find((condition) => condition.id === "R13")
+  if (!r13) {
+    throw new Error("Fresh verification report is missing R13")
+  }
+  r13.status = scan.passed && writer.errors.length === 0 ? "passed" : "failed"
+  r13.evidence = sanitizeVerificationValue({
+    appendErrors: writer.errors,
+    artifactFiles,
+    secretScanPassed: scan.passed
+  })
+  report.security.secretScanPassed = scan.passed && writer.errors.length === 0
+  report.security.redactions = getRedactionCount()
+  report.verdict = verdictFor(report) ? "PASS" : "FAIL"
+  await writer.writeReport(report)
+  scan = await scanArtifactFiles(artifactFiles)
+  report.security.secretScanPassed = scan.passed && writer.errors.length === 0
+  report.verdict = verdictFor(report) ? "PASS" : "FAIL"
+  await writer.writeReport(report)
+}
+
+const runFreshSweep = async (): Promise<{
+  exitCode: number
+  reportPath: string
+  report: VerificationReport
+}> => {
+  resetRedactionCount()
+  const runId = newVerifierRunId()
+  const writer = new VerificationArtifactWriter(runId, repository)
+  await writer.open()
+  const startedAt = new Date().toISOString()
+  writer.appendEvent("verification.started", {
+    phase: "fresh",
+    verifierRunId: runId
+  })
+  const commands: string[] = []
+  const offline = await runCommand("bun", ["scripts/verify-offline.ts"])
+  commands.push(offline.command)
+  const offlineTests = parseOfflineTotals(offline.output)
+  commands.push("just verify")
+  const discovered = await discoverDirectWorkflows(workflowDirectory).catch(
+    () => [] as string[]
+  )
+  const matrix = buildInvocationMatrix(discovered)
+  const mirror = await checkMirror({
+    sourceDirectory: path.join(repository, ".claude", "workflows"),
+    targetDirectory: workflowDirectory
+  }).catch((error) => ({
+    compared: 0,
+    discovered: 0,
+    drifted: [],
+    extra: [],
+    missing: [
+      redactText(error instanceof Error ? error.message : String(error))
+    ],
+    target: 0
+  }))
+  const conditions: VerificationCondition[] = []
+  const niceToHave: VerificationCondition[] = []
+  const invocationRuns: InvocationRun[] = matrix.map((plan) => ({
+    execution: null,
+    record: makeInvocationRecord(plan)
+  }))
+  const live = await runLiveSweep(
+    runId,
+    writer,
+    matrix,
+    invocationRuns,
+    commands
+  )
+
+  const records = invocationRuns.map((entry) => entry.record)
+  const matrixTotals = summarizeTotals(discovered, records)
+  const totals = summarizeTotals(discovered, records, [
+    ...live.r9.usage,
+    ...live.r10.usage
+  ])
+  const inputs: FreshSweepInputs = {
+    discovered,
+    live,
+    matrix,
+    mirror,
+    offline,
+    offlineTests,
+    records,
+    totals
+  }
+  addFoundationConditions(conditions, inputs)
+  const worktreeList = await runCommand("git", [
+    "-C",
+    repository,
+    "worktree",
+    "list",
+    "--porcelain"
+  ])
+  addWorktreeCondition(conditions, inputs, worktreeList)
+  addModelCoverageCondition(conditions, inputs)
+  addProbeAndMatrixConditions(conditions, inputs, matrixTotals)
+  addNiceToHaveConditions(niceToHave, inputs)
   const pendingR15 = {
     reason: "requires browser proof JSON after the sweep",
     status: "pending"
@@ -1024,7 +1176,7 @@ async function runFreshSweep(): Promise<{
       "Bun node:vm is a trusted-workflow compatibility boundary, not a hostile-code sandbox.",
       "Provider-specific timing and token totals are recorded but never treated as fixed reference totals."
     ],
-    modelDiscovery: clientInfo,
+    modelDiscovery: live.clientInfo,
     niceToHave,
     offlineTests,
     outer: {
@@ -1057,47 +1209,7 @@ async function runFreshSweep(): Promise<{
     })
   }
   await writer.writeReport(report)
-  const artifactCandidates = [
-    ...new Set([
-      writer.reportPath,
-      writer.eventsPath,
-      ...records.flatMap((record) =>
-        record.journalPath === null ? [] : [record.journalPath]
-      ),
-      ...r9.journalPaths,
-      ...r10.journalPaths
-    ])
-  ]
-  const artifactFiles = (
-    await Promise.all(
-      artifactCandidates.map(async (path) => {
-        try {
-          return (await stat(path)).isFile() ? path : null
-        } catch {
-          return null
-        }
-      })
-    )
-  ).filter((path): path is string => path !== null)
-  let scan = await scanArtifactFiles(artifactFiles)
-  const r13 = report.conditions.find((condition) => condition.id === "R13")
-  if (!r13) {
-    throw new Error("Fresh verification report is missing R13")
-  }
-  r13.status = scan.passed && writer.errors.length === 0 ? "passed" : "failed"
-  r13.evidence = sanitizeVerificationValue({
-    appendErrors: writer.errors,
-    artifactFiles,
-    secretScanPassed: scan.passed
-  })
-  report.security.secretScanPassed = scan.passed && writer.errors.length === 0
-  report.security.redactions = getRedactionCount()
-  report.verdict = verdictFor(report) ? "PASS" : "FAIL"
-  await writer.writeReport(report)
-  scan = await scanArtifactFiles(artifactFiles)
-  report.security.secretScanPassed = scan.passed && writer.errors.length === 0
-  report.verdict = verdictFor(report) ? "PASS" : "FAIL"
-  await writer.writeReport(report)
+  await scanFreshArtifacts(report, writer, inputs)
   console.log(`Live verification report: ${writer.reportPath}`)
   console.log(
     `Invocation matrix: ${totals.completedInvocations}/${totals.requiredInvocations} completed; ${totals.passedInvocations} passed; ${totals.pendingInvocations} pending; ${totals.skippedInvocations} skipped; Luna ${totals.luna.logicalCalls} logical; Terra ${totals.terra.logicalCalls} logical`
@@ -1110,9 +1222,9 @@ async function runFreshSweep(): Promise<{
   }
 }
 
-async function finalizeFromProof(
+const finalizeFromProof = async (
   proofPath: string
-): Promise<{ exitCode: number; reportPath: string }> {
+): Promise<{ exitCode: number; reportPath: string }> => {
   const validation = await validateBrowserProof(proofPath, repository)
   if (!validation.ok || validation.proof === null) {
     console.log(
@@ -1139,18 +1251,18 @@ async function finalizeFromProof(
   }
   r15.status = "passed"
   r15.evidence = sanitizeVerificationValue({
-    browserProofPath: resolve(proofPath),
+    browserProofPath: path.resolve(proofPath),
     claims: proof.claims,
     inspectedReportSha256: proof.reportSha256,
     viewport: proof.viewport
   })
   report.phase = "finalized"
-  report.artifacts.browserProofPath = resolve(proofPath)
+  report.artifacts.browserProofPath = path.resolve(proofPath)
   report.limitations = report.limitations.filter(
     (limitation) => !limitation.includes("R15 status is intentionally pending")
   )
   report.finalization = sanitizeVerificationValue({
-    browserProofPath: resolve(proofPath),
+    browserProofPath: path.resolve(proofPath),
     finalizedAt: new Date().toISOString(),
     inspectedReportSha256: proof.reportSha256,
     reusedReportPath: proof.reportPath
@@ -1160,7 +1272,7 @@ async function finalizeFromProof(
     report.artifacts.eventsPath,
     "verification.finalized",
     {
-      browserProofPath: resolve(proofPath),
+      browserProofPath: path.resolve(proofPath),
       reportPath: report.artifacts.reportPath,
       status: report.verdict,
       verifierRunId: report.verifierRunId
@@ -1174,7 +1286,7 @@ async function finalizeFromProof(
     await existingArtifactPaths([
       proof.reportPath,
       report.artifacts.eventsPath,
-      resolve(proofPath),
+      path.resolve(proofPath),
       ...report.invocations.flatMap((record) =>
         record.journalPath === null ? [] : [record.journalPath]
       )
@@ -1195,24 +1307,28 @@ async function finalizeFromProof(
   }
 }
 
-async function findLatestProof(): Promise<string | null> {
+const findLatestProof = async (): Promise<string | null> => {
   const entries = await readdir(runsDirectory, { withFileTypes: true }).catch(
     () => []
   )
-  const candidates = (
-    await Promise.all(
-      entries
-        .filter((entry) => entry.isDirectory())
-        .map(async (entry) => {
-          const path = join(runsDirectory, entry.name, "browser-proof.json")
-          try {
-            return { mtime: (await stat(path)).mtimeMs, path }
-          } catch {
-            return null
-          }
-        })
-    )
-  ).filter(
+  const proofs = await Promise.all(
+    entries
+      .filter((entry) => entry.isDirectory())
+      .map(async (entry) => {
+        const proofPath = path.join(
+          runsDirectory,
+          entry.name,
+          "browser-proof.json"
+        )
+        try {
+          const stats = await stat(proofPath)
+          return { mtime: stats.mtimeMs, path: proofPath }
+        } catch {
+          return null
+        }
+      })
+  )
+  const candidates = proofs.filter(
     (candidate): candidate is { path: string; mtime: number } =>
       candidate !== null
   )
@@ -1220,37 +1336,39 @@ async function findLatestProof(): Promise<string | null> {
   return candidates[0]?.path || null
 }
 
-async function countFiles(directory: string): Promise<number> {
+const countFiles = async (directory: string): Promise<number> => {
   const entries = await readdir(directory, { withFileTypes: true })
   const counts = await Promise.all(
     entries.map((entry) => {
       if (entry.isFile()) {
         return 1
       }
-      return entry.isDirectory() ? countFiles(join(directory, entry.name)) : 0
+      return entry.isDirectory()
+        ? countFiles(path.join(directory, entry.name))
+        : 0
     })
   )
   return counts.reduce((total, count) => total + count, 0)
 }
 
-async function existingArtifactPaths(paths: string[]): Promise<string[]> {
-  return (
-    await Promise.all(
-      [...new Set(paths)].map(async (path) => {
-        try {
-          return (await stat(path)).isFile() ? path : null
-        } catch {
-          return null
-        }
-      })
-    )
-  ).filter((path): path is string => path !== null)
+const existingFile = async (candidate: string): Promise<string | null> => {
+  try {
+    const stats = await stat(candidate)
+    return stats.isFile() ? candidate : null
+  } catch {
+    return null
+  }
 }
 
-async function typecheckGeneratedProtocol(
+const existingArtifactPaths = async (paths: string[]): Promise<string[]> => {
+  const existing = await Promise.all([...new Set(paths)].map(existingFile))
+  return existing.filter((value): value is string => value !== null)
+}
+
+const typecheckGeneratedProtocol = async (
   directory: string
-): Promise<CommandResult> {
-  const compatibilityPath = join(directory, "protocol-compat.ts")
+): Promise<CommandResult> => {
+  const compatibilityPath = path.join(directory, "protocol-compat.ts")
   await writeFile(
     compatibilityPath,
     `
@@ -1292,9 +1410,11 @@ void [initialize, modelList, threadStart, turnStart, turnSteer, turnInterrupt]
   )
 }
 
-async function readJournalStartedKeys(path: string): Promise<string[]> {
+const readJournalStartedKeys = async (
+  journalPath: string
+): Promise<string[]> => {
   try {
-    const source = await readFile(path, "utf-8")
+    const source = await readFile(journalPath, "utf-8")
     return source
       .split("\n")
       .filter(Boolean)
@@ -1313,13 +1433,13 @@ async function readJournalStartedKeys(path: string): Promise<string[]> {
   }
 }
 
-function addCondition(
+const addCondition = (
   target: VerificationCondition[],
   id: string,
   passed: boolean,
   evidence: unknown,
   status?: VerificationStatus
-): void {
+): void => {
   target.push({
     evidence: sanitizeVerificationValue(evidence),
     id,
@@ -1327,9 +1447,9 @@ function addCondition(
   })
 }
 
-function justfileContract(): boolean {
+const justfileContract = (): boolean => {
   try {
-    const justfile = readFileSync(join(repository, "justfile"), "utf-8")
+    const justfile = readFileSync(path.join(repository, "justfile"), "utf-8")
     return (
       justfile.includes("bun scripts/verify-offline.ts") &&
       justfile.includes("bun scripts/verify-package.ts") &&
@@ -1340,7 +1460,7 @@ function justfileContract(): boolean {
   }
 }
 
-function protocolExit(evidence: VerificationJSON): number {
+const protocolExit = (evidence: VerificationJSON): number => {
   if (
     evidence === null ||
     typeof evidence !== "object" ||
@@ -1352,7 +1472,7 @@ function protocolExit(evidence: VerificationJSON): number {
   return typeof exitCode === "number" ? exitCode : 1
 }
 
-function protocolFileCount(evidence: VerificationJSON): number {
+const protocolFileCount = (evidence: VerificationJSON): number => {
   if (
     evidence === null ||
     typeof evidence !== "object" ||
@@ -1364,7 +1484,7 @@ function protocolFileCount(evidence: VerificationJSON): number {
   return typeof count === "number" ? count : 0
 }
 
-function protocolTypecheckExit(evidence: VerificationJSON): number {
+const protocolTypecheckExit = (evidence: VerificationJSON): number => {
   if (
     evidence === null ||
     typeof evidence !== "object" ||
@@ -1377,12 +1497,14 @@ function protocolTypecheckExit(evidence: VerificationJSON): number {
   return typeof exitCode === "number" ? exitCode : 1
 }
 
-function parseOfflineTotals(output: string): {
+const parseOfflineTotals = (
+  output: string
+): {
   passed: number
   failed: number
   assertions: number
   files: number | null
-} {
+} => {
   const match = OFFLINE_TOTALS_PATTERN.exec(output)
   return match
     ? {
@@ -1394,7 +1516,7 @@ function parseOfflineTotals(output: string): {
     : { assertions: 0, failed: 1, files: null, passed: 0 }
 }
 
-function verdictFor(report: VerificationReport): boolean {
+const verdictFor = (report: VerificationReport): boolean => {
   const required = Array.from({ length: 15 }, (_, index) => `R${index + 1}`)
   return (
     required.every(
@@ -1417,14 +1539,14 @@ function verdictFor(report: VerificationReport): boolean {
   )
 }
 
-async function version(command: string, args: string[]): Promise<string> {
+const version = async (command: string, args: string[]): Promise<string> => {
   const result = await runCommand(command, args)
   return result.exitCode === 0
     ? (result.output.trim().split("\n")[0] ?? "unknown")
     : "unavailable"
 }
 
-async function gitState(): Promise<Record<string, VerificationJSON>> {
+const gitState = async (): Promise<Record<string, VerificationJSON>> => {
   const hash = await runCommand("git", ["rev-parse", "HEAD"])
   const branch = await runCommand("git", ["branch", "--show-current"])
   const status = await runCommand("git", ["status", "--porcelain"])
@@ -1436,14 +1558,15 @@ async function gitState(): Promise<Record<string, VerificationJSON>> {
   }
 }
 
-async function main(): Promise<number> {
+const main = async (): Promise<number> => {
   const repairArgumentIndex = process.argv.indexOf("--repair-finalized-report")
   if (repairArgumentIndex !== -1) {
     const reportPath = process.argv[repairArgumentIndex + 1]
     if (!reportPath) {
       throw new Error("--repair-finalized-report requires a report path")
     }
-    return (await repairFinalizedReport(resolve(reportPath))).exitCode
+    const { exitCode } = await repairFinalizedReport(path.resolve(reportPath))
+    return exitCode
   }
   const reassessArgumentIndex = process.argv.indexOf("--reassess-report")
   if (reassessArgumentIndex !== -1) {
@@ -1451,7 +1574,8 @@ async function main(): Promise<number> {
     if (!reportPath) {
       throw new Error("--reassess-report requires a report path")
     }
-    return (await reassessReport(resolve(reportPath))).exitCode
+    const { exitCode } = await reassessReport(path.resolve(reportPath))
+    return exitCode
   }
   const proofArgumentIndex = process.argv.indexOf("--browser-proof")
   const proofPath =
@@ -1459,18 +1583,20 @@ async function main(): Promise<number> {
       ? await findLatestProof()
       : process.argv[proofArgumentIndex + 1]
   if (proofPath) {
-    const reused = await reuseFinalizedReport(resolve(proofPath))
+    const reused = await reuseFinalizedReport(path.resolve(proofPath))
     if (reused !== null) {
       return reused.exitCode
     }
-    return (await finalizeFromProof(resolve(proofPath))).exitCode
+    const { exitCode } = await finalizeFromProof(path.resolve(proofPath))
+    return exitCode
   }
-  return (await runFreshSweep()).exitCode
+  const { exitCode } = await runFreshSweep()
+  return exitCode
 }
 
-async function repairFinalizedReport(
+const repairFinalizedReport = async (
   reportPath: string
-): Promise<{ exitCode: number }> {
+): Promise<{ exitCode: number }> => {
   const report = JSON.parse(
     await readFile(reportPath, "utf-8")
   ) as VerificationReport
@@ -1505,9 +1631,9 @@ async function repairFinalizedReport(
   return { exitCode: report.verdict === "PASS" ? 0 : 1 }
 }
 
-async function reassessReport(
+const reassessReport = async (
   reportPath: string
-): Promise<{ exitCode: number }> {
+): Promise<{ exitCode: number }> => {
   const report = JSON.parse(
     await readFile(reportPath, "utf-8")
   ) as VerificationReport
@@ -1566,7 +1692,7 @@ async function reassessReport(
       .flatMap((record) =>
         record.journalPath === null ? [] : [record.journalPath]
       )
-      .filter((path) => existsSync(path))
+      .filter((journalPath) => existsSync(journalPath))
   ])
   report.security.secretScanPassed = scan.passed
   report.verdict = verdictFor(report) ? "PASS" : "FAIL"
@@ -1585,9 +1711,9 @@ async function reassessReport(
   }
 }
 
-async function reuseFinalizedReport(
+const reuseFinalizedReport = async (
   proofPath: string
-): Promise<{ exitCode: number } | null> {
+): Promise<{ exitCode: number } | null> => {
   try {
     const validation = await validateBrowserProof(proofPath, repository)
     if (!validation.ok || validation.proof === null) {

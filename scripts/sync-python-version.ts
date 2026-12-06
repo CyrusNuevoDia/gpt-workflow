@@ -1,5 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises"
-import { join, resolve } from "node:path"
+import path from "node:path"
 
 type VersionFile = {
   path: string
@@ -18,13 +18,13 @@ const PROJECT_VERSION_PATTERN = /^version = "[^"]+"$/mu
 const RUNTIME_VERSION_PATTERN = /^VERSION = "[^"]+"$/mu
 const VERIFIER_VERSION_PATTERN = /^EXPECTED_VERSION = "[^"]+"$/mu
 
-async function canonicalVersion(repository: string): Promise<string> {
-  const path = join(repository, "package.json")
+const canonicalVersion = async (repository: string): Promise<string> => {
+  const manifestPath = path.join(repository, "package.json")
   let manifest: unknown
   try {
-    manifest = JSON.parse(await readFile(path, "utf-8"))
+    manifest = JSON.parse(await readFile(manifestPath, "utf-8"))
   } catch (error) {
-    throw new Error(`Could not read canonical version from ${path}`, {
+    throw new Error(`Could not read canonical version from ${manifestPath}`, {
       cause: error
     })
   }
@@ -44,34 +44,34 @@ async function canonicalVersion(repository: string): Promise<string> {
   return manifest.version
 }
 
-function replaceExactly(
-  path: string,
+const replaceExactly = (
+  filePath: string,
   source: string,
   pattern: RegExp,
   replacement: string
-): string {
+): string => {
   const matches = source.match(pattern)
   if (matches?.length !== 1) {
     throw new Error(
-      `Expected exactly one synchronized version marker in ${path}`
+      `Expected exactly one synchronized version marker in ${filePath}`
     )
   }
   return source.replace(pattern, replacement)
 }
 
-async function desiredFiles(
+const desiredFiles = async (
   repository: string,
   version: string
-): Promise<VersionFile[]> {
+): Promise<VersionFile[]> => {
   const paths = [
     "sdks/python/pyproject.toml",
     "sdks/python/src/gpt_workflow/_version.py",
     "sdks/python/scripts/verify-package.py"
   ]
   const files = await Promise.all(
-    paths.map(async (path) => ({
-      path,
-      source: await readFile(join(repository, path), "utf-8")
+    paths.map(async (relativePath) => ({
+      path: relativePath,
+      source: await readFile(path.join(repository, relativePath), "utf-8")
     }))
   )
   const [project, runtime, verifier] = files
@@ -113,56 +113,57 @@ const runUVLock: LockRunner = async (sdkDirectory, check) => {
   }
 }
 
-export async function syncPythonVersion(
+export const syncPythonVersion = async (
   repository: string,
   lock: LockRunner = runUVLock
-): Promise<VersionSyncReport> {
+): Promise<VersionSyncReport> => {
   const version = await canonicalVersion(repository)
   const files = await desiredFiles(repository, version)
   const writes = await Promise.all(
     files.map(async (file) => {
-      const path = join(repository, file.path)
-      if ((await readFile(path, "utf-8")) === file.source) {
+      const absolutePath = path.join(repository, file.path)
+      if ((await readFile(absolutePath, "utf-8")) === file.source) {
         return null
       }
-      await writeFile(path, file.source)
+      await writeFile(absolutePath, file.source)
       return file.path
     })
   )
-  const changed = writes.filter((path): path is string => path !== null)
-  const lockPath = join(repository, "sdks/python/uv.lock")
+  const changed = writes.filter((value): value is string => value !== null)
+  const lockPath = path.join(repository, "sdks/python/uv.lock")
   const beforeLock = await readFile(lockPath, "utf-8")
-  await lock(join(repository, "sdks/python"), false)
+  await lock(path.join(repository, "sdks/python"), false)
   if ((await readFile(lockPath, "utf-8")) !== beforeLock) {
     changed.push("sdks/python/uv.lock")
   }
   return { changed, version }
 }
 
-export async function checkPythonVersion(
+export const checkPythonVersion = async (
   repository: string,
   lock: LockRunner = runUVLock
-): Promise<VersionSyncReport> {
+): Promise<VersionSyncReport> => {
   const version = await canonicalVersion(repository)
   const files = await desiredFiles(repository, version)
   const comparisons = await Promise.all(
     files.map(async (file) =>
-      (await readFile(join(repository, file.path), "utf-8")) === file.source
+      (await readFile(path.join(repository, file.path), "utf-8")) ===
+      file.source
         ? null
         : file.path
     )
   )
-  const changed = comparisons.filter((path): path is string => path !== null)
+  const changed = comparisons.filter((value): value is string => value !== null)
   if (changed.length > 0) {
     throw new Error(`Python version drift: ${changed.join(", ")}`)
   }
-  await lock(join(repository, "sdks/python"), true)
+  await lock(path.join(repository, "sdks/python"), true)
   return { changed, version }
 }
 
-async function main(): Promise<void> {
-  const [, , mode] = process.argv
-  const repository = resolve(process.cwd())
+const main = async (): Promise<void> => {
+  const [mode] = process.argv.slice(2)
+  const repository = path.resolve(process.cwd())
   let report: VersionSyncReport
   if (mode === "sync") {
     report = await syncPythonVersion(repository)
@@ -177,8 +178,10 @@ async function main(): Promise<void> {
 }
 
 if (import.meta.main) {
-  main().catch((error: unknown) => {
+  try {
+    await main()
+  } catch (error: unknown) {
     console.error(error instanceof Error ? error.message : String(error))
     process.exitCode = 1
-  })
+  }
 }
