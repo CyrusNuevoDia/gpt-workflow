@@ -12,11 +12,8 @@ import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import type { AppServerClient } from "../src/app-server.js"
-import {
-  parseWorkflowJournalEntry,
-  runWorkflowScript,
-  type WorkflowJournalEntry
-} from "../src/index.js"
+import { parseWorkflowJournalEntry, runWorkflowScript } from "../src/index.js"
+import type { WorkflowJournalEntry } from "../src/index.js"
 import { encodeProjectPath } from "../src/workflow-storage.js"
 
 test("parses one started or result journal record", () => {
@@ -167,7 +164,9 @@ test("fresh runs create empty journals that agentless runs can resume", async ()
     })
     expect(fresh.result).toBe(true)
     expect(resumed.result).toBe(true)
-    expect(await readFile(join(runDirectory, "journal.jsonl"), "utf8")).toBe("")
+    expect(await readFile(join(runDirectory, "journal.jsonl"), "utf-8")).toBe(
+      ""
+    )
   } finally {
     await rm(directory, { force: true, recursive: true })
   }
@@ -197,7 +196,7 @@ test("valid v2 journal keys remain cache misses on resume", async () => {
       liveAgentCount: 1,
       replayedAgentCount: 0
     })
-    expect((await readFile(path, "utf8")).startsWith(history)).toBe(true)
+    expect((await readFile(path, "utf-8")).startsWith(history)).toBe(true)
   } finally {
     await rm(directory, { force: true, recursive: true })
   }
@@ -248,7 +247,7 @@ test("live library runs default to the Codex workflow run directory", async () =
     expect(exitCode).toBe(0)
     expect(stdout.trim()).toBe(join(expectedRunDirectory, "journal.jsonl"))
     expect(
-      await readFile(join(expectedRunDirectory, "journal.jsonl"), "utf8")
+      await readFile(join(expectedRunDirectory, "journal.jsonl"), "utf-8")
     ).toBe("")
   } finally {
     await rm(directory, { force: true, recursive: true })

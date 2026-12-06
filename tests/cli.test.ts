@@ -118,7 +118,7 @@ describe("run", () => {
     const persistedLines = (
       await readFile(
         join(runDirectory(cwd, "workflow-test"), "events.jsonl"),
-        "utf8"
+        "utf-8"
       )
     )
       .trim()
@@ -228,8 +228,8 @@ describe("run", () => {
           await options.appServer?.startAgent("connect-probe")
           return execution(options.runDirectory ?? cwd)
         },
-        writeError: () => undefined,
-        writeOutput: () => undefined
+        writeError: () => {},
+        writeOutput: () => {}
       }
     )
 
@@ -296,8 +296,8 @@ describe("run", () => {
         received.push(options)
         return Promise.resolve(execution(options.runDirectory ?? cwd))
       },
-      writeError: () => undefined,
-      writeOutput: () => undefined
+      writeError: () => {},
+      writeOutput: () => {}
     }
 
     expect(
@@ -347,7 +347,7 @@ describe("run", () => {
         return Promise.reject(new Error("must not run"))
       },
       writeError: (text: string) => errors.push(text),
-      writeOutput: () => undefined
+      writeOutput: () => {}
     }
 
     expect(
@@ -430,7 +430,7 @@ describe("run", () => {
       (
         await readFile(
           join(runDirectory(cwd, "runtime-failed"), "events.jsonl"),
-          "utf8"
+          "utf-8"
         )
       )
         .trim()
@@ -502,8 +502,8 @@ describe("inspection subcommands", () => {
         readSource: () => Promise.resolve(WORKFLOW_SOURCE),
         runWorkflow: (_source, options) =>
           Promise.resolve(execution(options.runDirectory ?? cwd)),
-        writeError: () => undefined,
-        writeOutput: () => undefined
+        writeError: () => {},
+        writeOutput: () => {}
       })
     ).toBe(0)
 
@@ -511,7 +511,7 @@ describe("inspection subcommands", () => {
     expect(
       await runCLI(["list"], {
         cwd: () => cwd,
-        writeError: () => undefined,
+        writeError: () => {},
         writeOutput: (text) => listOutput.push(text)
       })
     ).toBe(0)
@@ -526,7 +526,7 @@ describe("inspection subcommands", () => {
     expect(
       await runCLI(["status", "inspectable"], {
         cwd: () => cwd,
-        writeError: () => undefined,
+        writeError: () => {},
         writeOutput: (text) => statusOutput.push(text)
       })
     ).toBe(0)
@@ -546,7 +546,7 @@ describe("inspection subcommands", () => {
     expect(
       await runCLI(["list"], {
         cwd: () => cwd,
-        writeError: () => undefined,
+        writeError: () => {},
         writeOutput: (text) => listOutput.push(text)
       })
     ).toBe(0)
@@ -557,7 +557,7 @@ describe("inspection subcommands", () => {
       await runCLI(["status", "unknown"], {
         cwd: () => cwd,
         writeError: (text) => errors.push(text),
-        writeOutput: () => undefined
+        writeOutput: () => {}
       })
     ).toBe(1)
     expect(errors.join("")).toBe("gpt-workflow: run not found: unknown\n")
@@ -586,7 +586,7 @@ describe("usage validation", () => {
     const output: string[] = []
     expect(
       await runCLI(["--help"], {
-        writeError: () => undefined,
+        writeError: () => {},
         writeOutput: (text) => output.push(text)
       })
     ).toBe(0)

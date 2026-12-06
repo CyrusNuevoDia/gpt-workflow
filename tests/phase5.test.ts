@@ -16,7 +16,8 @@ import type {
   AppServerAgentHandle,
   AppServerClient
 } from "../src/app-server.js"
-import { type JSONValue, runWorkflowScript } from "../src/runtime.js"
+import { runWorkflowScript } from "../src/runtime.js"
+import type { JSONValue } from "../src/runtime.js"
 
 const execFileAsync = promisify(execFile)
 function script(body: string, name = "phase5-offline"): string {
@@ -29,7 +30,7 @@ const fakeHandle = (result: JSONValue): AppServerAgentHandle => ({
   events: {
     async *[Symbol.asyncIterator]() {}
   },
-  interrupt: async () => undefined,
+  interrupt: async () => {},
   label: null,
   phase: null,
   requestedModel: "gpt-5.6-luna",
@@ -47,7 +48,7 @@ const fakeHandle = (result: JSONValue): AppServerAgentHandle => ({
     result
   }),
   steer: async () => ({ turnId: "fake-turn" }),
-  subscribe: () => () => undefined,
+  subscribe: () => () => {},
   threadId: "fake-thread",
   turnId: "fake-turn",
   workflowRunId: "fake-run"
@@ -237,7 +238,7 @@ test("cancellation is shared with queued child work", async () => {
     {
       agent: async () => {
         started = true
-        await new Promise(() => undefined)
+        await new Promise(() => {})
         return "unreachable"
       },
       caps: { maxConcurrentAgents: 1 },
@@ -370,7 +371,7 @@ test("worktree isolation propagates exact cwd and removes only clean worktrees",
     const worktrees = await execFileAsync(
       "git",
       ["-C", repository, "worktree", "list", "--porcelain"],
-      { encoding: "utf8" }
+      { encoding: "utf-8" }
     )
     expect(worktrees.stdout).not.toContain(`${runId}-1`)
 
@@ -396,14 +397,14 @@ test("worktree isolation propagates exact cwd and removes only clean worktrees",
       }
     )
     const dirtyPath = `${repository}/.codex/worktrees/${dirtyRunId}-1`
-    expect(await readFile(`${dirtyPath}/dirty-marker.txt`, "utf8")).toBe(
+    expect(await readFile(`${dirtyPath}/dirty-marker.txt`, "utf-8")).toBe(
       "leave me"
     )
     await unlink(`${dirtyPath}/dirty-marker.txt`)
     await execFileAsync(
       "git",
       ["-C", repository, "worktree", "remove", dirtyPath],
-      { encoding: "utf8" }
+      { encoding: "utf-8" }
     )
   } finally {
     await rm(repository, { force: true, recursive: true })
@@ -477,7 +478,7 @@ test("journal replay is byte-identical, repeatable, and invalidates the later pr
       replayedAgentCount: 1
     })
 
-    const lines = (await readFile(join(directory, "journal.jsonl"), "utf8"))
+    const lines = (await readFile(join(directory, "journal.jsonl"), "utf-8"))
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as { type: string; key: string })
@@ -530,7 +531,7 @@ test("agent failures resolve null, remain unmatched, and retry on resume", async
       }
     ])
     const journalBeforeResume = (
-      await readFile(join(directory, "journal.jsonl"), "utf8")
+      await readFile(join(directory, "journal.jsonl"), "utf-8")
     )
       .trim()
       .split("\n")

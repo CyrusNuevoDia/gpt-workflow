@@ -22,7 +22,7 @@ async function canonicalVersion(repository: string): Promise<string> {
   const path = join(repository, "package.json")
   let manifest: unknown
   try {
-    manifest = JSON.parse(await readFile(path, "utf8"))
+    manifest = JSON.parse(await readFile(path, "utf-8"))
   } catch (error) {
     throw new Error(`Could not read canonical version from ${path}`, {
       cause: error
@@ -71,7 +71,7 @@ async function desiredFiles(
   const files = await Promise.all(
     paths.map(async (path) => ({
       path,
-      source: await readFile(join(repository, path), "utf8")
+      source: await readFile(join(repository, path), "utf-8")
     }))
   )
   const [project, runtime, verifier] = files
@@ -122,7 +122,7 @@ export async function syncPythonVersion(
   const writes = await Promise.all(
     files.map(async (file) => {
       const path = join(repository, file.path)
-      if ((await readFile(path, "utf8")) === file.source) {
+      if ((await readFile(path, "utf-8")) === file.source) {
         return null
       }
       await writeFile(path, file.source)
@@ -131,9 +131,9 @@ export async function syncPythonVersion(
   )
   const changed = writes.filter((path): path is string => path !== null)
   const lockPath = join(repository, "sdks/python/uv.lock")
-  const beforeLock = await readFile(lockPath, "utf8")
+  const beforeLock = await readFile(lockPath, "utf-8")
   await lock(join(repository, "sdks/python"), false)
-  if ((await readFile(lockPath, "utf8")) !== beforeLock) {
+  if ((await readFile(lockPath, "utf-8")) !== beforeLock) {
     changed.push("sdks/python/uv.lock")
   }
   return { changed, version }
@@ -147,7 +147,7 @@ export async function checkPythonVersion(
   const files = await desiredFiles(repository, version)
   const comparisons = await Promise.all(
     files.map(async (file) =>
-      (await readFile(join(repository, file.path), "utf8")) === file.source
+      (await readFile(join(repository, file.path), "utf-8")) === file.source
         ? null
         : file.path
     )

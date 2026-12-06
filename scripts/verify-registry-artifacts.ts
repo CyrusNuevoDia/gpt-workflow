@@ -18,7 +18,7 @@ async function loadNPMArtifact(tarball: string): Promise<CheckArtifacts> {
     }
     const integrity = remote.dist?.integrity
     if (typeof integrity !== "string") {
-      throw new Error("npm registry response omitted dist.integrity")
+      throw new TypeError("npm registry response omitted dist.integrity")
     }
     if (local !== integrity) {
       throw new Error(
@@ -54,7 +54,7 @@ async function loadPyPIArtifacts(directory: string): Promise<CheckArtifacts> {
   return (registryJSON) => {
     const response = JSON.parse(registryJSON) as { urls?: unknown } | null
     if (!Array.isArray(response?.urls)) {
-      throw new Error("PyPI registry response omitted urls")
+      throw new TypeError("PyPI registry response omitted urls")
     }
     const seen = new Set<string>()
     for (const value of response.urls as (null | {
@@ -64,7 +64,7 @@ async function loadPyPIArtifacts(directory: string): Promise<CheckArtifacts> {
       const filename = value?.filename
       const sha256 = value?.digests?.sha256
       if (typeof filename !== "string" || typeof sha256 !== "string") {
-        throw new Error(
+        throw new TypeError(
           "PyPI registry response contained invalid file metadata"
         )
       }
@@ -191,7 +191,7 @@ async function main(): Promise<void> {
       verificationTimeoutMS
     )
   } else {
-    const registryJSON = await readFile(resolve(response), "utf8")
+    const registryJSON = await readFile(resolve(response), "utf-8")
     if (registry === "npm") {
       await verifyNPMArtifact(resolve(artifact), registryJSON)
     } else {

@@ -21,17 +21,17 @@ import { WorkflowJournal } from "./workflow-journal.js"
 import {
   resolveWorkflowCaps,
   WorkflowCanceledError,
-  type WorkflowCapOptions,
-  WorkflowRunState,
-  type WorkflowUsage
+  WorkflowRunState
 } from "./workflow-state.js"
+import type { WorkflowCapOptions, WorkflowUsage } from "./workflow-state.js"
 import {
   findStoredWorkflowRuns,
   isDirectory,
   isSafePathSegment,
   workflowRunDirectory
 } from "./workflow-storage.js"
-import { createWorkflowWorktree, type WorkflowWorktree } from "./worktree.js"
+import { createWorkflowWorktree } from "./worktree.js"
+import type { WorkflowWorktree } from "./worktree.js"
 
 export type JSONPrimitive = string | number | boolean | null
 export type JSONValue = JSONPrimitive | JSONArray | JSONObject
@@ -645,34 +645,42 @@ function isAppServerAgentError(error: unknown): boolean {
 function cloneJSONValue(
   value: unknown,
   path: string,
-  active: WeakSet<object> = new WeakSet()
+  active = new WeakSet<object>()
 ): JSONValue {
   if (value === null) {
     return null
   }
   switch (typeof value) {
     case "string":
-    case "boolean":
+    case "boolean": {
       return value
-    case "number":
+    }
+    case "number": {
       if (!Number.isFinite(value)) {
         throw new JSONBoundaryError(
           `${path}: non-finite numbers are not JSON-compatible`
         )
       }
       return value
-    case "undefined":
+    }
+    case "undefined": {
       throw new JSONBoundaryError(`${path}: undefined is not JSON-compatible`)
-    case "function":
+    }
+    case "function": {
       throw new JSONBoundaryError(`${path}: functions are not JSON-compatible`)
-    case "symbol":
+    }
+    case "symbol": {
       throw new JSONBoundaryError(`${path}: symbols are not JSON-compatible`)
-    case "bigint":
+    }
+    case "bigint": {
       throw new JSONBoundaryError(`${path}: bigint is not JSON-compatible`)
-    case "object":
+    }
+    case "object": {
       break
-    default:
+    }
+    default: {
       throw new JSONBoundaryError(`${path}: unsupported JSON value`)
+    }
   }
 
   if (active.has(value)) {
@@ -1143,7 +1151,7 @@ async function executeWorkflow(
         )
       }
       const callOptions = {
-        ...(agentOptions ?? {}),
+        ...agentOptions,
         ...(isolation ? { sandbox: "workspace-write" } : {}),
         ...(worktree === null && options.cwd === undefined
           ? {}
@@ -1549,7 +1557,7 @@ async function loadReferencedWorkflow(
         return {
           fileName,
           loaded: parseWorkflowScript(
-            await readFile(fileName, "utf8"),
+            await readFile(fileName, "utf-8"),
             fileName
           )
         }
@@ -1571,7 +1579,7 @@ async function loadReferencedWorkflow(
     : resolve(dirname(currentFileName), reference.scriptPath)
   return {
     fileName,
-    loaded: parseWorkflowScript(await readFile(fileName, "utf8"), fileName)
+    loaded: parseWorkflowScript(await readFile(fileName, "utf-8"), fileName)
   }
 }
 

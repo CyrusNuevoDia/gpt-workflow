@@ -104,7 +104,7 @@ async function loadAgents(
     filenames.map(async (filename) => {
       try {
         const parsed = Bun.TOML.parse(
-          await readFile(join(directory, filename), "utf8")
+          await readFile(join(directory, filename), "utf-8")
         ) as Record<string, unknown>
         return parseAgentDefinition(parsed, source)
       } catch {

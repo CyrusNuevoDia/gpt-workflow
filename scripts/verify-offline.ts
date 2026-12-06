@@ -13,9 +13,11 @@ import {
   sanitizeVerificationValue,
   scanArtifactFiles,
   summarizeTotals,
-  VerificationArtifactWriter,
-  type VerificationCondition,
-  type VerificationReport
+  VerificationArtifactWriter
+} from "../src/verification.js"
+import type {
+  VerificationCondition,
+  VerificationReport
 } from "../src/verification.js"
 import { checkMirror } from "./mirror.js"
 
@@ -43,7 +45,7 @@ async function runCommand(
   try {
     const result = await execFileAsync(command, args, {
       cwd: repository,
-      encoding: "utf8",
+      encoding: "utf-8",
       maxBuffer: 4 * 1024 * 1024
     })
     return {

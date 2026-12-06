@@ -4,18 +4,20 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import {
-  type AppServerAgentHandle,
   AppServerClient,
-  type AppServerClientOptions,
   AppServerModelError,
-  type AppServerProcess,
   AppServerProcessError,
   AppServerProtocolError,
   AppServerResultError,
-  type AppServerSpawner,
   AppServerTimeoutError,
   AppServerTurnError,
   REQUIRED_APP_SERVER_MODELS
+} from "../src/app-server.js"
+import type {
+  AppServerAgentHandle,
+  AppServerClientOptions,
+  AppServerProcess,
+  AppServerSpawner
 } from "../src/app-server.js"
 import { runWorkflowScript } from "../src/runtime.js"
 
@@ -43,12 +45,10 @@ type Handler = (message: Message, process: FakeProcess) => void | Promise<void>
 
 class AsyncQueue<T> {
   private readonly values: T[] = []
-  private readonly waiters: Array<(result: IteratorResult<T>) => void> = []
-  private ended: boolean
+  private readonly waiters: ((result: IteratorResult<T>) => void)[] = []
+  private ended: boolean = false
 
-  constructor() {
-    this.ended = false
-  }
+  constructor() {}
 
   next(): Promise<IteratorResult<T>> {
     const value = this.values.shift()
@@ -84,16 +84,15 @@ class FakeProcess implements AppServerProcess {
   readonly messages: Message[] = []
   readonly stdoutQueue = new AsyncQueue<string>()
   readonly stdin: AppServerProcess["stdin"]
-  backpressure: boolean
+  backpressure: boolean = false
   private readonly handlers = new Map<
     string,
-    Array<(...args: unknown[]) => void>
+    ((...args: unknown[]) => void)[]
   >()
   private readonly handler: Handler
   readonly stdout: AsyncIterable<string>
 
   constructor(handler: Handler) {
-    this.backpressure = false
     this.handler = handler
     this.stdin = {
       end: () => this.exit(0, null),
@@ -169,7 +168,7 @@ class FakeProcess implements AppServerProcess {
   }
 }
 
-function initializeHandler(next: Handler = () => undefined): Handler {
+function initializeHandler(next: Handler = () => {}): Handler {
   return (message, process) => {
     if (message.method === "initialize") {
       process.respond({
@@ -199,7 +198,7 @@ function makeSpawner(
 }
 
 async function connectFake(
-  next: Handler = () => undefined,
+  next: Handler = () => {},
   options: Omit<AppServerClientOptions, "spawn"> = {}
 ): Promise<{ client: AppServerClient; process: FakeProcess }> {
   const holder: { process?: FakeProcess } = {}
