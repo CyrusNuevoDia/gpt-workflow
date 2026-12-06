@@ -52,7 +52,7 @@ export class WorkflowJournal {
     const path = join(directory, "journal.jsonl")
     let source = ""
     try {
-      source = await readFile(path, "utf8")
+      source = await readFile(path, "utf-8")
     } catch (error) {
       if (!isMissingFile(error)) {
         throw error

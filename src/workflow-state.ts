@@ -277,7 +277,7 @@ export class WorkflowRunState {
 
   registerHandle(handle: AppServerAgentHandle): () => void {
     if (this.signal.aborted) {
-      handle.interrupt().catch(() => undefined)
+      handle.interrupt().catch(() => {})
       throw new WorkflowCanceledError()
     }
     this.activeHandles.add(handle)
@@ -297,7 +297,7 @@ export class WorkflowRunState {
     this.queue.cancel(error)
     this.controller.abort(error)
     for (const handle of this.activeHandles) {
-      handle.interrupt().catch(() => undefined)
+      handle.interrupt().catch(() => {})
     }
   }
 

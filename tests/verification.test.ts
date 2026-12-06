@@ -228,7 +228,7 @@ test("artifact events use an allowlist and redact credential-shaped text", async
       authorization: "Bearer sk-test-secret-value"
     })
     await writer.flush()
-    const events = await readFile(writer.eventsPath, "utf8")
+    const events = await readFile(writer.eventsPath, "utf-8")
     expect(events).toContain("[REDACTED]")
     expect(events).not.toContain("protocolPayload")
     expect(events).not.toContain("sk-test-secret-value")

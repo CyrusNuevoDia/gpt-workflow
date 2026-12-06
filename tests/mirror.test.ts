@@ -46,10 +46,10 @@ test("sync discovers direct regular JavaScript files and removes only extra mirr
 
     const syncReport = await syncMirror({ sourceDirectory, targetDirectory })
     expect(syncReport).toEqual({ discovered: 1, removed: 1, written: 1 })
-    expect(await readFile(join(targetDirectory, "alpha.js"), "utf8")).toBe(
+    expect(await readFile(join(targetDirectory, "alpha.js"), "utf-8")).toBe(
       transformWorkflow(source)
     )
-    expect(await readFile(join(targetDirectory, "keep.txt"), "utf8")).toBe(
+    expect(await readFile(join(targetDirectory, "keep.txt"), "utf-8")).toBe(
       "keep me"
     )
     await expect(readFile(join(targetDirectory, "extra.js"))).rejects.toThrow()

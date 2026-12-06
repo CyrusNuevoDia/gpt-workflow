@@ -23,17 +23,17 @@ export async function createWorkflowWorktree(
   index: number
 ): Promise<WorkflowWorktree> {
   const repository = await git(cwd, ["rev-parse", "--show-toplevel"]).catch(
-    (cause: unknown) => {
+    (error: unknown) => {
       throw new WorkflowGitError(
         'Failed to resolve base branch "HEAD": git rev-parse failed',
-        { cause }
+        { cause: error }
       )
     }
   )
-  await git(repository, ["rev-parse", "HEAD"]).catch((cause: unknown) => {
+  await git(repository, ["rev-parse", "HEAD"]).catch((error: unknown) => {
     throw new WorkflowGitError(
       'Failed to resolve base branch "HEAD": git rev-parse failed',
-      { cause }
+      { cause: error }
     )
   })
 
@@ -69,16 +69,16 @@ export async function createWorkflowWorktree(
 async function git(cwd: string, args: string[]): Promise<string> {
   try {
     const result = await execFileAsync("git", ["-C", cwd, ...args], {
-      encoding: "utf8"
+      encoding: "utf-8"
     })
     return result.stdout.trim()
-  } catch (cause) {
-    throw new WorkflowGitError(describeError(cause), { cause })
+  } catch (error) {
+    throw new WorkflowGitError(describeError(error), { cause: error })
   }
 }
 
 function safeName(value: string): string {
-  return value.replace(/[^A-Za-z0-9._-]/g, "_")
+  return value.replaceAll(/[^A-Za-z0-9._-]/g, "_")
 }
 
 function describeError(error: unknown): string {

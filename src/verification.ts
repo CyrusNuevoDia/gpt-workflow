@@ -424,10 +424,10 @@ export function validateStreamingEvidence(
     finalOnlyStream: !(hasMessageDelta && hasIntermediate),
     hasIntermediate,
     hasMessageDelta,
-    hasTerminal: terminalIndex >= 0,
+    hasTerminal: terminalIndex !== -1,
     intermediateBeforeTerminal:
-      intermediateIndex >= 0 && terminalIndex > intermediateIndex,
-    messageBeforeTerminal: messageIndex >= 0 && terminalIndex > messageIndex
+      intermediateIndex !== -1 && terminalIndex > intermediateIndex,
+    messageBeforeTerminal: messageIndex !== -1 && terminalIndex > messageIndex
   })
   const values = evidence as Record<string, VerificationJSON>
   const ok =
@@ -779,7 +779,7 @@ export async function appendVerificationEvent(
   }
   let sequence = 0
   try {
-    sequence = (await readFile(eventsPath, "utf8"))
+    sequence = (await readFile(eventsPath, "utf-8"))
       .split("\n")
       .filter(Boolean).length
   } catch {
@@ -880,7 +880,7 @@ export function normalizedAgentEventPayload(
 }
 
 export async function readJSONFile<T>(path: string): Promise<T> {
-  return JSON.parse(await readFile(path, "utf8")) as T
+  return JSON.parse(await readFile(path, "utf-8")) as T
 }
 
 export async function sha256File(path: string): Promise<string> {
@@ -894,7 +894,7 @@ export async function validateBrowserProof(
   repository = process.cwd()
 ): Promise<{ ok: boolean; proof: BrowserProof | null; reason: string | null }> {
   try {
-    const proofSource = await readFile(proofPath, "utf8")
+    const proofSource = await readFile(proofPath, "utf-8")
     if (scanForSecrets(proofSource).length > 0) {
       return {
         ok: false,
@@ -976,7 +976,7 @@ export async function scanArtifactFiles(
     await Promise.all(
       paths.map(async (path) => {
         try {
-          return scanForSecrets(await readFile(path, "utf8"))
+          return scanForSecrets(await readFile(path, "utf-8"))
         } catch {
           return [`unreadable:${relative(process.cwd(), path)}`]
         }
@@ -989,6 +989,6 @@ export async function scanArtifactFiles(
 export function newVerifierRunId(): string {
   return `phase6-${new Date()
     .toISOString()
-    .replace(/[^0-9]/g, "")
+    .replaceAll(/[^0-9]/g, "")
     .slice(0, 14)}-${randomUUID()}`
 }

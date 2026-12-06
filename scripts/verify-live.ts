@@ -21,11 +21,11 @@ import {
   AppServerClient,
   REQUIRED_APP_SERVER_MODELS
 } from "../src/app-server.js"
-import {
-  type JSONValue,
-  runWorkflowScript,
-  type WorkflowExecution,
-  type WorkflowExecutionOptions
+import { runWorkflowScript } from "../src/runtime.js"
+import type {
+  JSONValue,
+  WorkflowExecution,
+  WorkflowExecutionOptions
 } from "../src/runtime.js"
 import {
   appendVerificationEvent,
@@ -37,22 +37,24 @@ import {
   normalizedAgentEventPayload,
   redactText,
   resetRedactionCount,
-  type SuiteValidation,
   sanitizeVerificationValue,
   scanArtifactFiles,
   summarizeTotals,
   VerificationArtifactWriter,
-  type VerificationCondition,
-  type VerificationJSON,
-  type VerificationReport,
-  type VerificationStatus,
   validateBrowserProof,
   validateInvocationMatrix,
   validateResumeProtocol,
   validateStreamingEvidence,
-  validateSuiteResult,
-  type WorkflowInvocationPlan,
-  type WorkflowInvocationRecord
+  validateSuiteResult
+} from "../src/verification.js"
+import type {
+  SuiteValidation,
+  VerificationCondition,
+  VerificationJSON,
+  VerificationReport,
+  VerificationStatus,
+  WorkflowInvocationPlan,
+  WorkflowInvocationRecord
 } from "../src/verification.js"
 import { workflowRunsDirectory } from "../src/workflow-storage.js"
 import { checkMirror } from "./mirror.js"
@@ -93,7 +95,7 @@ async function runCommand(
   try {
     const result = await execFileAsync(command, args, {
       cwd,
-      encoding: "utf8",
+      encoding: "utf-8",
       maxBuffer: 8 * 1024 * 1024
     })
     return {
@@ -161,7 +163,7 @@ async function runInvocation(
   let execution: WorkflowExecution | null = null
   try {
     const path = join(workflowDirectory, plan.file)
-    const source = await readFile(path, "utf8")
+    const source = await readFile(path, "utf-8")
     const isResume = plan.resumeLeg !== undefined
     const options: WorkflowExecutionOptions = {
       appServer: client,
@@ -344,10 +346,10 @@ return await agent('Give one short progress update. Use the Bash tool to run: pr
   const evidence = sanitizeVerificationValue({
     attribution: hasR9Attribution(events, runId),
     authoritativeMessageBeforeTerminal:
-      finalMessageIndex >= 0 && terminalIndex > finalMessageIndex,
+      finalMessageIndex !== -1 && terminalIndex > finalMessageIndex,
     eventCount: events.length,
     intermediateCategoryBeforeTerminal:
-      intermediateIndex >= 0 && terminalIndex > intermediateIndex,
+      intermediateIndex !== -1 && terminalIndex > intermediateIndex,
     intermediateObservedWhileRunning,
     itemAttributionPresent: events.some(
       (event) =>
@@ -357,7 +359,7 @@ return await agent('Give one short progress update. Use the Bash tool to run: pr
     ),
     lifecycleOrdered: lifecycleOrdered(events),
     messageDeltaBeforeTerminal:
-      messageDeltaIndex >= 0 && terminalIndex > messageDeltaIndex,
+      messageDeltaIndex !== -1 && terminalIndex > messageDeltaIndex,
     messageObservedWhileRunning,
     result: execution.result,
     terminalStatus: terminal?.status ?? null,
@@ -428,7 +430,7 @@ function lifecycleOrdered(events: AppServerNormalizedEvent[]): boolean {
       event.subject === "turn"
   )
   const terminal = events.findIndex((event) => event.type === "terminal")
-  return threadStart >= 0 && turnStart > threadStart && terminal > turnStart
+  return threadStart !== -1 && turnStart > threadStart && terminal > turnStart
 }
 
 async function runR10Probe(
@@ -624,7 +626,7 @@ function waitForEvent(
   timeoutMs = 180_000
 ): Promise<AppServerNormalizedEvent> {
   return new Promise((resolvePromise, reject) => {
-    let unsubscribe: () => void = () => undefined
+    let unsubscribe: () => void = () => {}
     const timer = setTimeout(() => {
       unsubscribe()
       reject(
@@ -1119,7 +1121,7 @@ async function finalizeFromProof(
   }
   const { proof } = validation
   const report = JSON.parse(
-    await readFile(proof.reportPath, "utf8")
+    await readFile(proof.reportPath, "utf-8")
   ) as VerificationReport
   const r15 = report.conditions.find((condition) => condition.id === "R15")
   if (
@@ -1290,7 +1292,7 @@ void [initialize, modelList, threadStart, turnStart, turnSteer, turnInterrupt]
 
 async function readJournalStartedKeys(path: string): Promise<string[]> {
   try {
-    const source = await readFile(path, "utf8")
+    const source = await readFile(path, "utf-8")
     return source
       .split("\n")
       .filter(Boolean)
@@ -1325,7 +1327,7 @@ function addCondition(
 
 function justfileContract(): boolean {
   try {
-    const justfile = readFileSync(join(repository, "justfile"), "utf8")
+    const justfile = readFileSync(join(repository, "justfile"), "utf-8")
     return (
       justfile.includes("bun scripts/verify-offline.ts") &&
       justfile.includes("bun scripts/verify-package.ts") &&
@@ -1434,7 +1436,7 @@ async function gitState(): Promise<Record<string, VerificationJSON>> {
 
 async function main(): Promise<number> {
   const repairArgumentIndex = process.argv.indexOf("--repair-finalized-report")
-  if (repairArgumentIndex >= 0) {
+  if (repairArgumentIndex !== -1) {
     const reportPath = process.argv[repairArgumentIndex + 1]
     if (!reportPath) {
       throw new Error("--repair-finalized-report requires a report path")
@@ -1442,7 +1444,7 @@ async function main(): Promise<number> {
     return (await repairFinalizedReport(resolve(reportPath))).exitCode
   }
   const reassessArgumentIndex = process.argv.indexOf("--reassess-report")
-  if (reassessArgumentIndex >= 0) {
+  if (reassessArgumentIndex !== -1) {
     const reportPath = process.argv[reassessArgumentIndex + 1]
     if (!reportPath) {
       throw new Error("--reassess-report requires a report path")
@@ -1451,9 +1453,9 @@ async function main(): Promise<number> {
   }
   const proofArgumentIndex = process.argv.indexOf("--browser-proof")
   const proofPath =
-    proofArgumentIndex >= 0
-      ? process.argv[proofArgumentIndex + 1]
-      : await findLatestProof()
+    proofArgumentIndex === -1
+      ? await findLatestProof()
+      : process.argv[proofArgumentIndex + 1]
   if (proofPath) {
     const reused = await reuseFinalizedReport(resolve(proofPath))
     if (reused !== null) {
@@ -1468,7 +1470,7 @@ async function repairFinalizedReport(
   reportPath: string
 ): Promise<{ exitCode: number }> {
   const report = JSON.parse(
-    await readFile(reportPath, "utf8")
+    await readFile(reportPath, "utf-8")
   ) as VerificationReport
   if (
     report.phase !== "finalized" ||
@@ -1505,7 +1507,7 @@ async function reassessReport(
   reportPath: string
 ): Promise<{ exitCode: number }> {
   const report = JSON.parse(
-    await readFile(reportPath, "utf8")
+    await readFile(reportPath, "utf-8")
   ) as VerificationReport
   if (report.phase !== "fresh" || report.artifacts.reportPath !== reportPath) {
     throw new Error("reassessment requires the exact fresh report path")
@@ -1524,7 +1526,7 @@ async function reassessReport(
       `reassessment refused because other required evidence failed: ${blocking.map((condition) => condition.id).join(", ")}`
     )
   }
-  const source = await readFile(report.artifacts.eventsPath, "utf8")
+  const source = await readFile(report.artifacts.eventsPath, "utf-8")
   const events = source
     .split("\n")
     .filter(Boolean)
@@ -1591,7 +1593,7 @@ async function reuseFinalizedReport(
     }
     const { proof } = validation
     const report = JSON.parse(
-      await readFile(proof.reportPath, "utf8")
+      await readFile(proof.reportPath, "utf-8")
     ) as VerificationReport
     if (
       report.phase !== "finalized" ||

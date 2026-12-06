@@ -9,12 +9,11 @@ import type {
   AppServerClient,
   AppServerJSONValue
 } from "../src/app-server.js"
-import {
-  type JSONValue,
-  parseWorkflowScript,
-  runWorkflowScript,
-  type WorkflowEventNotification,
-  type WorkflowExecutionOptions
+import { parseWorkflowScript, runWorkflowScript } from "../src/runtime.js"
+import type {
+  JSONValue,
+  WorkflowEventNotification,
+  WorkflowExecutionOptions
 } from "../src/runtime.js"
 
 const META = `export const meta = {
@@ -509,7 +508,7 @@ test("pipeline passes raw intermediate values and marshals only final values", a
 })
 
 test("phase and log append ordered typed events and preserve phase attribution", async () => {
-  const seenAgents: Array<{ prompt: string; phase?: string }> = []
+  const seenAgents: { prompt: string; phase?: string }[] = []
   const execution = await runWorkflowScript(
     script(`
     phase('First')
@@ -559,10 +558,10 @@ test("console methods emit log events and setTimeout works", async () => {
 
 test("args, agent, workflow, and budget work with offline stubs and a testable spend source", async () => {
   let spent = 7
-  const seenWorkflow: Array<{
+  const seenWorkflow: {
     reference: string
     args: JSONValue | undefined
-  }> = []
+  }[] = []
   const execution = await runWorkflowScript(
     script(`
     const before = { total: budget.total, spent: budget.spent(), remaining: budget.remaining() }
@@ -649,7 +648,7 @@ test("budget counts latest cumulative output usage per agent", async () => {
             // No buffered events are needed by this harness.
           }
         },
-        interrupt: async () => undefined,
+        interrupt: async () => {},
         label: null,
         phase: null,
         requestedModel: "test-model",
@@ -667,7 +666,7 @@ test("budget counts latest cumulative output usage per agent", async () => {
           result: prompt
         }),
         steer: async () => ({ turnId: `turn-${prompt}` }),
-        subscribe: () => () => undefined,
+        subscribe: () => () => {},
         threadId: `thread-${prompt}`,
         turnId: `turn-${prompt}`,
         workflowRunId: "output-budget"
@@ -717,7 +716,7 @@ test("streamed usage blocks a later queued agent at the budget cap", async () =>
             // No buffered events are needed by this harness.
           }
         },
-        interrupt: async () => undefined,
+        interrupt: async () => {},
         label: null,
         phase: null,
         requestedModel: "test-model",
@@ -738,7 +737,7 @@ test("streamed usage blocks a later queued agent at the budget cap", async () =>
           }
         },
         steer: async () => ({ turnId: `turn-${prompt}` }),
-        subscribe: () => () => undefined,
+        subscribe: () => () => {},
         threadId: `thread-${prompt}`,
         turnId: `turn-${prompt}`,
         workflowRunId: "streamed-cap"
@@ -797,12 +796,12 @@ test("parses all mirrored workflows and executes parity-10 runtime guards offlin
 
   expect(files).toHaveLength(13)
   for (const file of files) {
-    parseWorkflowScript(readFileSync(new URL(file, directory), "utf8"), file)
+    parseWorkflowScript(readFileSync(new URL(file, directory), "utf-8"), file)
   }
 
   const guardFile = "parity-10-runtime-guards.js"
   const execution = await runWorkflowScript(
-    readFileSync(new URL(guardFile, directory), "utf8"),
+    readFileSync(new URL(guardFile, directory), "utf-8"),
     { fileName: guardFile }
   )
   expect(execution.result).toMatchObject({

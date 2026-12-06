@@ -26,7 +26,7 @@ test("does not alias Claude agent-type names", async () => {
     ["Explore", "general-purpose", "Plan"].map(async (name) => {
       const error = await resolveAgentType(name, {
         personalDirectory: "/missing"
-      }).catch((cause: unknown) => cause)
+      }).catch((error_: unknown) => error_)
       expect(error).toBeInstanceOf(Error)
       expect((error as Error).name).toBe("WorkflowArgumentError")
       expect((error as Error).message).toMatch(BUILTIN_LIST_PATTERN)

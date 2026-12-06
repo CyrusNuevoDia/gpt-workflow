@@ -127,7 +127,7 @@ export async function readRunStatus(
   const eventsPath = join(runDirectory, "events.jsonl")
   let source: string
   try {
-    source = await readFile(eventsPath, "utf8")
+    source = await readFile(eventsPath, "utf-8")
   } catch (error) {
     if (!isMissingFile(error)) {
       throw error
@@ -192,7 +192,7 @@ async function readFirstRecord(
       break
     }
     offset += bytesRead
-    pending += buffer.toString("utf8", 0, bytesRead)
+    pending += buffer.toString("utf-8", 0, bytesRead)
     const lines = pending.split("\n")
     pending = lines.pop() ?? ""
     for (const line of lines) {
@@ -217,7 +217,7 @@ async function readLastRecord(
     const buffer = Buffer.alloc(length)
     // oxlint-disable-next-line no-await-in-loop -- Boundary reads must advance sequentially until a complete line is found.
     const { bytesRead } = await file.read(buffer, 0, length, start)
-    pending = buffer.toString("utf8", 0, bytesRead) + pending
+    pending = buffer.toString("utf-8", 0, bytesRead) + pending
     offset = start
     const lines = pending.split("\n")
     pending = offset > 0 ? (lines.shift() ?? "") : ""
@@ -464,7 +464,7 @@ async function readJournalStatus(
 ): Promise<JournalRunStatus> {
   let source = ""
   try {
-    source = await readFile(join(runDirectory, "journal.jsonl"), "utf8")
+    source = await readFile(join(runDirectory, "journal.jsonl"), "utf-8")
   } catch (error) {
     if (!isMissingFile(error)) {
       throw error

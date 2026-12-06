@@ -17,7 +17,7 @@ type PackResult = {
   files: { path: string }[]
 }
 
-const repository = resolve(dirname(fileURLToPath(import.meta.url)), "..")
+const repository = resolve(import.meta.dirname, "..")
 const distPath = join(repository, "dist")
 const buildInfoPath = join(repository, "tsconfig.tsbuildinfo")
 
@@ -121,10 +121,10 @@ async function run(
     })
     let stdout = ""
     let stderr = ""
-    child.stdout.setEncoding("utf8").on("data", (chunk) => {
+    child.stdout.setEncoding("utf-8").on("data", (chunk) => {
       stdout += chunk
     })
-    child.stderr.setEncoding("utf8").on("data", (chunk) => {
+    child.stderr.setEncoding("utf-8").on("data", (chunk) => {
       stderr += chunk
     })
     child.on("error", (error) =>
@@ -157,7 +157,7 @@ function parsePackResult(stdout: string, label: string): PackResult {
   }
   const result = value[0] as Partial<PackResult>
   if (typeof result.filename !== "string" || !Array.isArray(result.files)) {
-    throw new Error(`${label} result is missing filename or files metadata`)
+    throw new TypeError(`${label} result is missing filename or files metadata`)
   }
   for (const file of result.files) {
     if (typeof file?.path !== "string" || file.path.length === 0) {
@@ -194,7 +194,7 @@ async function expectedPackedPaths(): Promise<string[]> {
   const packagePath = join(repository, "package.json")
   let manifest: { files?: unknown }
   try {
-    manifest = JSON.parse(await readFile(packagePath, "utf8"))
+    manifest = JSON.parse(await readFile(packagePath, "utf-8"))
   } catch (error) {
     throw new Error(`could not read package.json: ${describe(error)}`, {
       cause: error
@@ -319,7 +319,7 @@ async function verify(): Promise<{ paths: string[]; tarball: string }> {
       )
     }
     const packageManifest = JSON.parse(
-      await readFile(join(repository, "package.json"), "utf8")
+      await readFile(join(repository, "package.json"), "utf-8")
     ) as { version?: unknown }
     const cliVersion = await run(
       "installed CLI version smoke",
@@ -410,7 +410,7 @@ async function verify(): Promise<{ paths: string[]; tarball: string }> {
     }
     const cliRunId = cliCompleted.runId
     if (typeof cliRunId !== "string") {
-      throw new Error("installed CLI completion is missing its run ID")
+      throw new TypeError("installed CLI completion is missing its run ID")
     }
     const resumedOutput = await run(
       "installed CLI resume smoke",

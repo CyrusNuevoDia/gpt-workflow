@@ -5,19 +5,15 @@ import { appendFile, mkdir } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
-import {
-  AppServerClient,
-  type AppServerModel,
-  REQUIRED_APP_SERVER_MODELS
-} from "./app-server.js"
+import { AppServerClient, REQUIRED_APP_SERVER_MODELS } from "./app-server.js"
+import type { AppServerModel } from "./app-server.js"
 import { listRunSummaries, readRunStatus } from "./run-inspection.js"
-import {
-  type JSONValue,
-  type LoadedWorkflowScript,
-  parseWorkflowScript,
-  runWorkflowScript,
-  type WorkflowExecution,
-  type WorkflowExecutionOptions
+import { parseWorkflowScript, runWorkflowScript } from "./runtime.js"
+import type {
+  JSONValue,
+  LoadedWorkflowScript,
+  WorkflowExecution,
+  WorkflowExecutionOptions
 } from "./runtime.js"
 import {
   findStoredWorkflowRuns,
@@ -451,7 +447,7 @@ async function runWorkflowCommand(
     if (!clientPromise) {
       return
     }
-    const client = await clientPromise.catch(() => undefined)
+    const client = await clientPromise.catch(() => {})
     await client?.close()
     clientPromise = undefined
   }
@@ -493,7 +489,7 @@ async function runWorkflowCommand(
     return finish(0)
   } catch (error) {
     stopListening()
-    await closeClient().catch(() => undefined)
+    await closeClient().catch(() => {})
     const failure = failureRecord(error)
     emit({ error: failure, type: "run.failed" })
     dependencies.writeError(`gpt-workflow: ${failure.message}\n`)

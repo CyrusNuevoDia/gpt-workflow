@@ -98,7 +98,7 @@ export async function checkMirror({
         readFile(resolve(sourceDirectory, name)),
         readFile(resolve(targetDirectory, name))
       ])
-      const expected = Buffer.from(transformWorkflow(source.toString("utf8")))
+      const expected = Buffer.from(transformWorkflow(source.toString("utf-8")))
       return bytesEqual(expected, target) ? null : name
     })
   )
@@ -145,7 +145,7 @@ export async function syncMirror({
 
   await Promise.all(
     sourceNames.map(async (name) => {
-      const source = await readFile(resolve(sourceDirectory, name), "utf8")
+      const source = await readFile(resolve(sourceDirectory, name), "utf-8")
       await writeFile(resolve(targetDirectory, name), transformWorkflow(source))
     })
   )

@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 
-import { Ajv, type AnySchema, type ValidateFunction } from "ajv"
+import { Ajv } from "ajv"
+import type { AnySchema, ValidateFunction } from "ajv"
 
-import { type AgentDefinition, resolveAgentType } from "./agent-registry.js"
+import { resolveAgentType } from "./agent-registry.js"
+import type { AgentDefinition } from "./agent-registry.js"
 
 const SENSITIVE_EVENT_KEY =
   /(?:authorization|api[-_]?key|access[-_]?token|cookie|password|secret|environment)/i
@@ -352,9 +354,7 @@ type PendingRequest = {
   timer: ReturnType<typeof setTimeout>
 }
 
-type RecordValue = {
-  [key: string]: unknown
-}
+type RecordValue = Record<string, unknown>
 
 type TurnCompletedParams = {
   threadId: string
@@ -636,23 +636,31 @@ function recordOrEmpty(value: unknown): RecordValue {
 
 function itemSubject(item: RecordValue): AppServerEventSubject {
   switch (item.type) {
-    case "agentMessage":
+    case "agentMessage": {
       return "message"
-    case "plan":
+    }
+    case "plan": {
       return "plan"
-    case "reasoning":
+    }
+    case "reasoning": {
       return "reasoning"
-    case "commandExecution":
+    }
+    case "commandExecution": {
       return "command"
-    case "fileChange":
+    }
+    case "fileChange": {
       return "file"
+    }
     case "mcpToolCall":
-    case "dynamicToolCall":
+    case "dynamicToolCall": {
       return "tool"
-    case "collabAgentToolCall":
+    }
+    case "collabAgentToolCall": {
       return "collaboration"
-    default:
+    }
+    default: {
       return "item"
+    }
   }
 }
 
@@ -710,16 +718,14 @@ function defaultSpawner(options: {
 }
 
 class AsyncEventBuffer implements AsyncIterable<AppServerNormalizedEvent> {
-  private readonly pending: Array<
-    (result: IteratorResult<AppServerNormalizedEvent>) => void
-  > = []
+  private readonly pending: ((
+    result: IteratorResult<AppServerNormalizedEvent>
+  ) => void)[] = []
   private readonly queue: AppServerNormalizedEvent[] = []
   private readonly values: AppServerNormalizedEvent[] = []
-  private closed: boolean
+  private closed: boolean = false
 
-  constructor() {
-    this.closed = false
-  }
+  constructor() {}
 
   get history(): readonly AppServerNormalizedEvent[] {
     return this.values
@@ -774,7 +780,7 @@ type AgentExecutionState =
 type AgentExecution = {
   readonly agentId: string
   readonly approvalPolicy: string
-  readonly completedItems: Array<{ id: string; text: string }>
+  readonly completedItems: { id: string; text: string }[]
   readonly cwd: string | undefined
   readonly developerInstructions: string
   readonly eventBuffer: AsyncEventBuffer
@@ -872,7 +878,7 @@ class AgentHandle implements AppServerAgentHandle {
       this.execution.state === "completed" ||
       this.execution.state === "failed"
     ) {
-      return () => undefined
+      return () => {}
     }
     this.execution.eventListeners.add(listener)
     return () => this.execution.eventListeners.delete(listener)
@@ -978,7 +984,7 @@ export class AppServerClient {
       }
       return client
     } catch (error) {
-      await client.close().catch(() => undefined)
+      await client.close().catch(() => {})
       throw error
     }
   }
@@ -1313,10 +1319,10 @@ export class AppServerClient {
       itemIds: [],
       label: options.label ?? null,
       phase: options.phase ?? null,
-      rejectResult: () => undefined,
+      rejectResult: () => {},
       requestedModel: model,
       resolvedModel: threadResult.model,
-      resolveResult: () => undefined,
+      resolveResult: () => {},
       resultPromise: Promise.resolve(
         undefined as unknown as AppServerAgentCall
       ),
@@ -1348,7 +1354,7 @@ export class AppServerClient {
     )
     // Startup can fail or be canceled before a caller receives the handle.
     // Observe eager failures while preserving the original promise for result().
-    execution.resultPromise.catch(() => undefined)
+    execution.resultPromise.catch(() => {})
     return execution
   }
 
@@ -1433,7 +1439,7 @@ export class AppServerClient {
       }),
       INTERRUPT_TIMEOUT_MS,
       `timed out interrupting turn ${execution.turnId}`
-    ).catch(() => undefined)
+    ).catch(() => {})
   }
 
   async callAgent(
@@ -1822,7 +1828,7 @@ export class AppServerClient {
         this.exitPromise,
         SIGKILL_EXIT_TIMEOUT_MS,
         "timed out waiting for App Server exit after SIGKILL"
-      ).catch(() => undefined)
+      ).catch(() => {})
     }
     this.state = "closed"
     this.resolveExit()
@@ -2266,8 +2272,9 @@ export class AppServerClient {
         )
         return
       }
-      default:
+      default: {
         return
+      }
     }
   }
 
@@ -2489,9 +2496,10 @@ function sandboxPolicyFor(
   cwd: string | undefined
 ): AppServerJSONObject {
   switch (sandbox) {
-    case "read-only":
+    case "read-only": {
       return { networkAccess: false, type: "readOnly" }
-    case "workspace-write":
+    }
+    case "workspace-write": {
       return {
         excludeSlashTmp: true,
         excludeTmpdirEnvVar: true,
@@ -2499,10 +2507,13 @@ function sandboxPolicyFor(
         type: "workspaceWrite",
         writableRoots: cwd === undefined ? [] : [cwd]
       }
-    case "danger-full-access":
+    }
+    case "danger-full-access": {
       return { type: "dangerFullAccess" }
-    default:
+    }
+    default: {
       throw new TypeError(`unsupported sandbox policy: ${sandbox}`)
+    }
   }
 }
 

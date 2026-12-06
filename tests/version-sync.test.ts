@@ -41,7 +41,7 @@ async function withRepository(
 
 const updateLock = async (sdk: string, check: boolean): Promise<void> => {
   const path = join(sdk, "uv.lock")
-  const source = await readFile(path, "utf8")
+  const source = await readFile(path, "utf-8")
   if (check) {
     if (!source.includes('version = "1.2.3"')) {
       throw new Error("lock drift")
@@ -83,7 +83,7 @@ test("check rejects drift without mutating it", async () => {
       "Python version drift"
     )
     expect(
-      await readFile(join(repository, "sdks/python/pyproject.toml"), "utf8")
+      await readFile(join(repository, "sdks/python/pyproject.toml"), "utf-8")
     ).toBe('version = "0.0.1"\n')
   })
 })
