@@ -55,10 +55,11 @@
     "prepare": "npm run build"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.2",
     "@changesets/cli": "^2.31.0",
     "@types/bun": "latest",
     "@types/node": "^24.0.0",
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
     "typescript": "^7.0",
     "ultracite": "7.9.3"
   },
