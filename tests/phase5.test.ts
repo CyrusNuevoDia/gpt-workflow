@@ -9,7 +9,7 @@ import {
   writeFile
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import path from "node:path"
 import { promisify } from "node:util"
 
 import type {
@@ -20,9 +20,8 @@ import { runWorkflowScript } from "../src/runtime.js"
 import type { JSONValue } from "../src/runtime.js"
 
 const execFileAsync = promisify(execFile)
-function script(body: string, name = "phase5-offline"): string {
-  return `export const meta = { name: '${name}', description: 'Phase 5 offline probe' }\n${body}`
-}
+const script = (body: string, name = "phase5-offline"): string =>
+  `export const meta = { name: '${name}', description: 'Phase 5 offline probe' }\n${body}`
 
 const fakeHandle = (result: JSONValue): AppServerAgentHandle => ({
   agentId: "fake-agent",
@@ -35,19 +34,20 @@ const fakeHandle = (result: JSONValue): AppServerAgentHandle => ({
   phase: null,
   requestedModel: "gpt-5.6-luna",
   resolvedModel: "gpt-5.6-luna",
-  result: async () => ({
-    evidence: {
-      itemIds: ["fake-item"],
-      requestedModel: "gpt-5.6-luna",
-      resolvedModel: "gpt-5.6-luna",
-      terminalStatus: "completed",
-      threadId: "fake-thread",
-      turnId: "fake-turn",
-      usage: { total: { outputTokens: 7 } }
-    },
-    result
-  }),
-  steer: async () => ({ turnId: "fake-turn" }),
+  result: () =>
+    Promise.resolve({
+      evidence: {
+        itemIds: ["fake-item"],
+        requestedModel: "gpt-5.6-luna",
+        resolvedModel: "gpt-5.6-luna",
+        terminalStatus: "completed",
+        threadId: "fake-thread",
+        turnId: "fake-turn",
+        usage: { total: { outputTokens: 7 } }
+      },
+      result
+    }),
+  steer: () => Promise.resolve({ turnId: "fake-turn" }),
   subscribe: () => () => {},
   threadId: "fake-thread",
   turnId: "fake-turn",
@@ -55,10 +55,12 @@ const fakeHandle = (result: JSONValue): AppServerAgentHandle => ({
 })
 
 test("composition resolves script paths and names, preserves args/results, and rejects grandchild calls", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "gpt-workflow-composition-"))
+  const directory = await mkdtemp(
+    path.join(tmpdir(), "gpt-workflow-composition-")
+  )
   try {
-    const childPath = join(directory, "child.js")
-    const nestedPath = join(directory, "nested.js")
+    const childPath = path.join(directory, "child.js")
+    const nestedPath = path.join(directory, "nested.js")
     await writeFile(
       childPath,
       script("return { child: true, args }", "child-workflow")
@@ -87,7 +89,7 @@ test("composition resolves script paths and names, preserves args/results, and r
       return { byPath, byName, nested, unknown }
     `)
     const execution = await runWorkflowScript(parent, {
-      fileName: join(directory, "parent.js"),
+      fileName: path.join(directory, "parent.js"),
       workflowDirectory: directory
     })
     expect(execution.result).toEqual({
@@ -106,9 +108,11 @@ test("composition resolves script paths and names, preserves args/results, and r
 })
 
 test("parent and child share agent IDs and the scheduler state", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "gpt-workflow-shared-state-"))
+  const directory = await mkdtemp(
+    path.join(tmpdir(), "gpt-workflow-shared-state-")
+  )
   try {
-    const childPath = join(directory, "child.js")
+    const childPath = path.join(directory, "child.js")
     await writeFile(
       childPath,
       script(
@@ -132,7 +136,7 @@ test("parent and child share agent IDs and the scheduler state", async () => {
       {
         appServer,
         caps: { maxConcurrentAgents: 1 },
-        runDirectory: join(directory, "run"),
+        runDirectory: path.join(directory, "run"),
         workflowDirectory: directory,
         workflowRunId: "phase5-shared"
       }
@@ -160,7 +164,7 @@ test("shared queue bounds concurrency while all queued agents complete", async (
       agent: async (prompt) => {
         active += 1
         peak = Math.max(peak, active)
-        await new Promise((resolve) => setTimeout(resolve, 2))
+        await Bun.sleep(2)
         active -= 1
         return prompt
       },
@@ -192,7 +196,7 @@ test("lifetime, boundary, and budget caps are explicit and catchable", async () 
     return values
   `),
     {
-      agent: async (prompt) => prompt,
+      agent: (prompt) => Promise.resolve(prompt),
       caps: { maxAgentsPerRun: 3 }
     }
   )
@@ -216,7 +220,7 @@ test("lifetime, boundary, and budget caps are explicit and catchable", async () 
     try { await agent('blocked'); return { missed: true } }
     catch (error) { return { message: error.message, name: error.name } }
   `),
-    { agent: async () => "never", budget: { total: 0 } }
+    { agent: () => Promise.resolve("never"), budget: { total: 0 } }
   )
   expect(budget.result).toEqual({
     message: expect.stringContaining("budget cap reached"),
@@ -238,7 +242,7 @@ test("cancellation is shared with queued child work", async () => {
     {
       agent: async () => {
         started = true
-        await new Promise(() => {})
+        await Promise.withResolvers<never>().promise
         return "unreachable"
       },
       caps: { maxConcurrentAgents: 1 },
@@ -260,10 +264,12 @@ test.each([
 ])(
   "cancellation interrupts a handle acquired after abort when interrupt %s",
   async (_interruptOutcome, interruptRejects) => {
-    const directory = await mkdtemp(join(tmpdir(), "gpt-workflow-late-start-"))
+    const directory = await mkdtemp(
+      path.join(tmpdir(), "gpt-workflow-late-start-")
+    )
     const controller = new AbortController()
     const startup = Promise.withResolvers<AppServerAgentHandle>()
-    const startupEntered = Promise.withResolvers<void>()
+    const startupEntered = Promise.withResolvers<undefined>()
     const startedPrompts: string[] = []
     let interruptCalls = 0
     let startCallbacks = 0
@@ -285,7 +291,7 @@ test.each([
     const appServer = {
       startAgent: (prompt: string) => {
         startedPrompts.push(prompt)
-        startupEntered.resolve()
+        startupEntered.resolve(undefined)
         return startup.promise
       }
     } as unknown as AppServerClient
@@ -303,20 +309,26 @@ test.each([
           onAgentStart: () => {
             startCallbacks += 1
           },
-          runDirectory: join(directory, "run"),
+          runDirectory: path.join(directory, "run"),
           signal: controller.signal
         }
       )
-      const outcome = execution.then(
-        () => null,
-        (error: unknown) => error
-      )
+      const outcome = (async () => {
+        try {
+          await execution
+          return null
+        } catch (error) {
+          return error
+        }
+      })()
       await startupEntered.promise
       controller.abort()
       startup.resolve(lateHandle)
       expect(await outcome).toMatchObject({ name: "WorkflowCanceledError" })
       // Queued cancellation can reject the run before late startup settles.
-      await new Promise<void>((resolve) => setImmediate(resolve))
+      const nextMacrotask = Promise.withResolvers<undefined>()
+      setImmediate(() => nextMacrotask.resolve(undefined))
+      await nextMacrotask.promise
       expect(interruptCalls).toBe(1)
       expect(startedPrompts).toEqual(["first"])
       expect(startCallbacks).toBe(0)
@@ -329,10 +341,10 @@ test.each([
 
 test("worktree isolation propagates exact cwd and removes only clean worktrees", async () => {
   const repository = await mkdtemp(
-    join(tmpdir(), "gpt-workflow-worktree-repo-")
+    path.join(tmpdir(), "gpt-workflow-worktree-repo-")
   )
-  await mkdir(join(repository, ".claude"), { recursive: true })
-  await writeFile(join(repository, ".claude", "seed.txt"), "seed\n")
+  await mkdir(path.join(repository, ".claude"), { recursive: true })
+  await writeFile(path.join(repository, ".claude", "seed.txt"), "seed\n")
   await execFileAsync("git", ["init", "-q", "-b", "main"], { cwd: repository })
   await execFileAsync("git", ["config", "user.email", "phase5@example.test"], {
     cwd: repository
@@ -358,7 +370,7 @@ test("worktree isolation propagates exact cwd and removes only clean worktrees",
       {
         appServer,
         cwd: repository,
-        runDirectory: join(repository, "run", runId),
+        runDirectory: path.join(repository, "run", runId),
         workflowRunId: runId
       }
     )
@@ -392,7 +404,7 @@ test("worktree isolation propagates exact cwd and removes only clean worktrees",
       {
         appServer: dirtyAppServer,
         cwd: repository,
-        runDirectory: join(repository, "run", dirtyRunId),
+        runDirectory: path.join(repository, "run", dirtyRunId),
         workflowRunId: dirtyRunId
       }
     )
@@ -412,7 +424,7 @@ test("worktree isolation propagates exact cwd and removes only clean worktrees",
 })
 
 test("worktree setup failures retain a structured Git error name", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "gpt-workflow-not-git-"))
+  const directory = await mkdtemp(path.join(tmpdir(), "gpt-workflow-not-git-"))
   try {
     await expect(
       runWorkflowScript(
@@ -420,9 +432,9 @@ test("worktree setup failures retain a structured Git error name", async () => {
           `return await agent('worktree', { model: 'gpt-5.6-luna', isolation: 'worktree' })`
         ),
         {
-          agent: async () => "unreachable",
+          agent: () => Promise.resolve("unreachable"),
           cwd: directory,
-          runDirectory: join(directory, "run"),
+          runDirectory: path.join(directory, "run"),
           workflowRunId: "git-error"
         }
       )
@@ -433,7 +445,7 @@ test("worktree setup failures retain a structured Git error name", async () => {
 })
 
 test("journal replay is byte-identical, repeatable, and invalidates the later prefix", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "gpt-workflow-journal-"))
+  const directory = await mkdtemp(path.join(tmpdir(), "gpt-workflow-journal-"))
   let liveCalls = 0
   const source = script(
     `
@@ -445,7 +457,7 @@ test("journal replay is byte-identical, repeatable, and invalidates the later pr
     "resume-probe"
   )
   // oxlint-disable-next-line no-plusplus -- counts resumed live calls
-  const liveAgent = async () => `live-${++liveCalls}`
+  const liveAgent = () => Promise.resolve(`live-${++liveCalls}`)
   try {
     const first = await runWorkflowScript(source, {
       agent: liveAgent,
@@ -478,7 +490,11 @@ test("journal replay is byte-identical, repeatable, and invalidates the later pr
       replayedAgentCount: 1
     })
 
-    const lines = (await readFile(join(directory, "journal.jsonl"), "utf-8"))
+    const journal = await readFile(
+      path.join(directory, "journal.jsonl"),
+      "utf-8"
+    )
+    const lines = journal
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as { type: string; key: string })
@@ -497,7 +513,9 @@ test("journal replay is byte-identical, repeatable, and invalidates the later pr
 })
 
 test("agent failures resolve null, remain unmatched, and retry on resume", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "gpt-workflow-agent-failure-"))
+  const directory = await mkdtemp(
+    path.join(tmpdir(), "gpt-workflow-agent-failure-")
+  )
   const source = script(`
     const first = await agent('first')
     const second = await agent('second')
@@ -530,9 +548,11 @@ test("agent failures resolve null, remain unmatched, and retry on resume", async
         message: "agent broke"
       }
     ])
-    const journalBeforeResume = (
-      await readFile(join(directory, "journal.jsonl"), "utf-8")
+    const firstJournal = await readFile(
+      path.join(directory, "journal.jsonl"),
+      "utf-8"
     )
+    const journalBeforeResume = firstJournal
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as { agentId: string; type: string })
@@ -567,7 +587,9 @@ test("agent failures resolve null, remain unmatched, and retry on resume", async
 })
 
 test("auto-injected phases do not invalidate replay keys", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "gpt-workflow-phase-replay-"))
+  const directory = await mkdtemp(
+    path.join(tmpdir(), "gpt-workflow-phase-replay-")
+  )
   let liveCalls = 0
   const agent = (prompt: string) => {
     liveCalls += 1
@@ -599,7 +621,7 @@ test("auto-injected phases do not invalidate replay keys", async () => {
 
 test("v3 replay is independent of live pipeline completion order", async () => {
   const directory = await mkdtemp(
-    join(tmpdir(), "gpt-workflow-pipeline-replay-")
+    path.join(tmpdir(), "gpt-workflow-pipeline-replay-")
   )
   const source = script(`
     return await pipeline(
@@ -615,13 +637,13 @@ test("v3 replay is independent of live pipeline completion order", async () => {
       agent: async (prompt) => {
         liveCalls += 1
         if (prompt.endsWith(":stage-1")) {
-          return await new Promise<string>((resolve) => {
-            stageOne.set(prompt, resolve)
-            if (stageOne.size === 2) {
-              stageOne.get("B:stage-1")?.("B1")
-              stageOne.get("A:stage-1")?.("A1")
-            }
-          })
+          const stage = Promise.withResolvers<string>()
+          stageOne.set(prompt, stage.resolve)
+          if (stageOne.size === 2) {
+            stageOne.get("B:stage-1")?.("B1")
+            stageOne.get("A:stage-1")?.("A1")
+          }
+          return await stage.promise
         }
         return `${prompt}:done`
       },

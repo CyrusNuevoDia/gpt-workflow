@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import path from "node:path"
 
 import {
   AppServerClient,
@@ -20,61 +20,37 @@ import type {
   AppServerSpawner
 } from "../src/app-server.js"
 import { runWorkflowScript } from "../src/runtime.js"
+import { AsyncQueue } from "./support-async-queue.js"
 
-const MALFORMED_JSON_PATTERN = /malformed JSON/
-const NO_PENDING_REQUEST_PATTERN = /no pending request/
-const EOF_PATTERN = /EOF/
-const EXITED_PATTERN = /exited before completion/
-const EXPECTED_ACTIVE_TURN_PATTERN = /expected active turn turn-steer/
-const NO_LONGER_ALLOWED_PATTERN = /no longer allowed/
-const INTERRUPTED_PATTERN = /interrupted/
-const RETRIES_EXHAUSTED_PATTERN = /retries were exhausted/
+const MALFORMED_JSON_PATTERN = /malformed JSON/u
+const NO_PENDING_REQUEST_PATTERN = /no pending request/u
+const EOF_PATTERN = /EOF/u
+const EXITED_PATTERN = /exited before completion/u
+const EXPECTED_ACTIVE_TURN_PATTERN = /expected active turn turn-steer/u
+const NO_LONGER_ALLOWED_PATTERN = /no longer allowed/u
+const INTERRUPTED_PATTERN = /interrupted/u
+const RETRIES_EXHAUSTED_PATTERN = /retries were exhausted/u
 const BASE_DEVELOPER_INSTRUCTIONS_PATTERN =
-  /^You are a subagent inside a deterministic workflow program\./
+  /^You are a subagent inside a deterministic workflow program\./u
 const EXPLORE_DEVELOPER_INSTRUCTIONS_PATTERN =
-  /^You are a subagent inside a deterministic workflow program\.[\s\S]*\n\nAct as a read-only repository exploration agent\./
+  /^You are a subagent inside a deterministic workflow program\.[\s\S]*\n\nAct as a read-only repository exploration agent\./u
 const MISSING_AGENT_MESSAGE_PATTERN =
-  /without an authoritative completed agent message/
+  /without an authoritative completed agent message/u
 const WORKER_DEVELOPER_INSTRUCTIONS_PATTERN =
-  /deterministic workflow program[\s\S]*\n\nExecution-focused subagent/
+  /deterministic workflow program[\s\S]*\n\nExecution-focused subagent/u
 const AVAILABLE_AGENT_TYPES_PATTERN =
-  /available agent types: default, explorer, worker/
+  /available agent types: default, explorer, worker/u
 
 type Message = Record<string, unknown>
 type Handler = (message: Message, process: FakeProcess) => void | Promise<void>
 
-class AsyncQueue<T> {
-  private readonly values: T[] = []
-  private readonly waiters: ((result: IteratorResult<T>) => void)[] = []
-  private ended = false
-
-  next(): Promise<IteratorResult<T>> {
-    const value = this.values.shift()
-    if (value !== undefined) {
-      return Promise.resolve({ done: false, value })
-    }
-    if (this.ended) {
-      return Promise.resolve({ done: true, value: undefined })
-    }
-    return new Promise<IteratorResult<T>>((resolve) =>
-      this.waiters.push(resolve)
-    )
-  }
-
-  push(value: T): void {
-    const waiter = this.waiters.shift()
-    if (waiter) {
-      waiter({ done: false, value })
-    } else {
-      this.values.push(value)
-    }
-  }
-
-  end(): void {
-    this.ended = true
-    while (this.waiters.length > 0) {
-      this.waiters.shift()?.({ done: true, value: undefined })
-    }
+const rethrowUncaught = async (pending: Promise<void>): Promise<void> => {
+  try {
+    await pending
+  } catch (error) {
+    queueMicrotask(() => {
+      throw error
+    })
   }
 }
 
@@ -101,11 +77,7 @@ class FakeProcess implements AppServerProcess {
         this.messages.push(message)
         const result = this.handler(message, this)
         if (result instanceof Promise) {
-          result.catch((error: unknown) =>
-            queueMicrotask(() => {
-              throw error
-            })
-          )
+          rethrowUncaught(result)
         }
         if (this.backpressure) {
           setTimeout(() => this.emit("drain"), 0)
@@ -166,8 +138,9 @@ class FakeProcess implements AppServerProcess {
   }
 }
 
-function initializeHandler(next: Handler = () => {}): Handler {
-  return (message, process) => {
+const initializeHandler =
+  (next: Handler = () => {}): Handler =>
+  (message, process) => {
     if (message.method === "initialize") {
       process.respond({
         id: message.id,
@@ -182,23 +155,19 @@ function initializeHandler(next: Handler = () => {}): Handler {
     }
     return next(message, process)
   }
-}
 
-function makeSpawner(
-  handler: Handler,
-  holder: { process?: FakeProcess }
-): AppServerSpawner {
-  return () => {
+const makeSpawner =
+  (handler: Handler, holder: { process?: FakeProcess }): AppServerSpawner =>
+  () => {
     const process = new FakeProcess(handler)
     holder.process = process
     return process
   }
-}
 
-async function connectFake(
+const connectFake = async (
   next: Handler = () => {},
   options: Omit<AppServerClientOptions, "spawn"> = {}
-): Promise<{ client: AppServerClient; process: FakeProcess }> {
+): Promise<{ client: AppServerClient; process: FakeProcess }> => {
   const holder: { process?: FakeProcess } = {}
   const client = await AppServerClient.connect({
     ...options,
@@ -210,7 +179,7 @@ async function connectFake(
   return { client, process: holder.process }
 }
 
-function modelListHandler(message: Message, process: FakeProcess): void {
+const modelListHandler = (message: Message, process: FakeProcess): void => {
   if (message.method !== "model/list") {
     return
   }
@@ -235,6 +204,136 @@ function modelListHandler(message: Message, process: FakeProcess): void {
     result
   })
 }
+
+const agentHandler =
+  (text: string, status = "completed"): Handler =>
+  (message, process) => {
+    if (message.method === "model/list") {
+      process.respond({
+        id: message.id,
+        result: {
+          data: REQUIRED_APP_SERVER_MODELS.map((model) => ({
+            id: model,
+            model
+          })),
+          nextCursor: null
+        }
+      })
+      return
+    }
+    if (message.method === "thread/start") {
+      process.respond({
+        id: message.id,
+        result: {
+          model: (message.params as Message).model,
+          thread: { id: "thread-1" }
+        }
+      })
+      return
+    }
+    if (message.method === "turn/start") {
+      const params = message.params as Message
+      const threadId = params.threadId as string
+      process.respond({ id: message.id, result: { turn: { id: "turn-1" } } })
+      queueMicrotask(() => {
+        process.respond({
+          method: "item/agentMessage/delta",
+          params: {
+            delta: "stale delta",
+            itemId: "item-1",
+            threadId,
+            turnId: "turn-1"
+          }
+        })
+        process.respond({
+          method: "item/completed",
+          params: {
+            completedAtMs: 1,
+            item: { id: "item-1", text, type: "agentMessage" },
+            threadId,
+            turnId: "turn-1"
+          }
+        })
+        process.respond({
+          method: "turn/completed",
+          params: {
+            threadId,
+            turn: {
+              error:
+                status === "completed" ? null : { message: "terminal failure" },
+              id: "turn-1",
+              status
+            }
+          }
+        })
+      })
+    }
+  }
+
+const structuredRetryHandler = (replies: readonly string[]): Handler => {
+  let turnCount = 0
+  return (message, process) => {
+    if (message.method === "model/list") {
+      process.respond({
+        id: message.id,
+        result: {
+          data: REQUIRED_APP_SERVER_MODELS.map((model) => ({
+            id: model,
+            model
+          })),
+          nextCursor: null
+        }
+      })
+      return
+    }
+    if (message.method === "thread/start") {
+      process.respond({
+        id: message.id,
+        result: {
+          model: (message.params as Message).model,
+          thread: { id: "thread-retry" }
+        }
+      })
+      return
+    }
+    if (message.method !== "turn/start") {
+      return
+    }
+    turnCount += 1
+    const turnId = `turn-${turnCount}`
+    const text = replies[turnCount - 1] ?? replies.at(-1) ?? "not-json"
+    process.respond({ id: message.id, result: { turn: { id: turnId } } })
+    queueMicrotask(() => {
+      process.respond({
+        method: "item/completed",
+        params: {
+          item: { id: `item-${turnCount}`, text, type: "agentMessage" },
+          threadId: "thread-retry",
+          turnId
+        }
+      })
+      process.respond({
+        method: "turn/completed",
+        params: {
+          threadId: "thread-retry",
+          turn: { error: null, id: turnId, status: "completed" }
+        }
+      })
+    })
+  }
+}
+
+const injectedAgentRegistry: NonNullable<
+  AppServerClientOptions["agentRegistry"]
+> = () =>
+  Promise.resolve({
+    description: "Injected",
+    developerInstructions: "Injected instructions",
+    model: "gpt-5.6-luna",
+    name: "injected",
+    sandbox: "workspace-write",
+    source: "project"
+  })
 
 test("initializes exactly once, sends initialized after the response, correlates IDs, and handles backpressure", async () => {
   const { client, process: connectedProcess } = await connectFake(
@@ -341,7 +440,7 @@ test("retries thread/start exactly once after a timeout", async () => {
   expect(
     process.messages.filter((message) => message.method === "thread/start")
   ).toHaveLength(2)
-  await new Promise((resolve) => setTimeout(resolve, 35))
+  await Bun.sleep(35)
   expect(client.status).toBe("ready")
   await client.close()
 })
@@ -474,18 +573,8 @@ test("applies worker and explorer agent definitions to turn requests", async () 
 })
 
 test("applies agent model and sandbox defaults below explicit call options", async () => {
-  const agentRegistry: NonNullable<
-    AppServerClientOptions["agentRegistry"]
-  > = async () => ({
-    description: "Injected",
-    developerInstructions: "Injected instructions",
-    model: "gpt-5.6-luna",
-    name: "injected",
-    sandbox: "workspace-write",
-    source: "project"
-  })
   const supplied = await connectFake(agentHandler("supplied"), {
-    agentRegistry,
+    agentRegistry: injectedAgentRegistry,
     requiredModels: REQUIRED_APP_SERVER_MODELS
   })
   await expect(
@@ -501,7 +590,7 @@ test("applies agent model and sandbox defaults below explicit call options", asy
   await supplied.client.close()
 
   const explicit = await connectFake(agentHandler("explicit"), {
-    agentRegistry,
+    agentRegistry: injectedAgentRegistry,
     requiredModels: REQUIRED_APP_SERVER_MODELS
   })
   await explicit.client.agent("override definition", {
@@ -537,71 +626,6 @@ test("rejects unknown agent types with the registry listing error", async () => 
   ).rejects.toThrow(AVAILABLE_AGENT_TYPES_PATTERN)
   await unknown.client.close()
 })
-
-function agentHandler(text: string, status = "completed"): Handler {
-  return (message, process) => {
-    if (message.method === "model/list") {
-      process.respond({
-        id: message.id,
-        result: {
-          data: REQUIRED_APP_SERVER_MODELS.map((model) => ({
-            id: model,
-            model
-          })),
-          nextCursor: null
-        }
-      })
-      return
-    }
-    if (message.method === "thread/start") {
-      process.respond({
-        id: message.id,
-        result: {
-          model: (message.params as Message).model,
-          thread: { id: "thread-1" }
-        }
-      })
-      return
-    }
-    if (message.method === "turn/start") {
-      const params = message.params as Message
-      const threadId = params.threadId as string
-      process.respond({ id: message.id, result: { turn: { id: "turn-1" } } })
-      queueMicrotask(() => {
-        process.respond({
-          method: "item/agentMessage/delta",
-          params: {
-            delta: "stale delta",
-            itemId: "item-1",
-            threadId,
-            turnId: "turn-1"
-          }
-        })
-        process.respond({
-          method: "item/completed",
-          params: {
-            completedAtMs: 1,
-            item: { id: "item-1", text, type: "agentMessage" },
-            threadId,
-            turnId: "turn-1"
-          }
-        })
-        process.respond({
-          method: "turn/completed",
-          params: {
-            threadId,
-            turn: {
-              error:
-                status === "completed" ? null : { message: "terminal failure" },
-              id: "turn-1",
-              status
-            }
-          }
-        })
-      })
-    }
-  }
-}
 
 test("resolves text only from authoritative completed item state and terminal completion", async () => {
   const { client, process } = await connectFake(
@@ -932,7 +956,7 @@ test("normalizes early lifecycle and intermediate events with complete run attri
 
 test("runWorkflowScript uses the App Server client when no offline agent stub is supplied", async () => {
   const runDirectory = await mkdtemp(
-    join(tmpdir(), "gpt-workflow-app-server-runtime-")
+    path.join(tmpdir(), "gpt-workflow-app-server-runtime-")
   )
   const { client } = await connectFake(agentHandler("runtime-wired"), {
     requiredModels: ["gpt-5.6-luna"]
@@ -985,11 +1009,11 @@ test("runWorkflowScript uses the App Server client when no offline agent stub is
 
 test("canceled late startup owns interrupted results without an unhandled rejection", async () => {
   const runDirectory = await mkdtemp(
-    join(tmpdir(), "gpt-workflow-late-app-server-")
+    path.join(tmpdir(), "gpt-workflow-late-app-server-")
   )
   const controller = new AbortController()
-  const startupEntered = Promise.withResolvers<void>()
-  const releaseStartup = Promise.withResolvers<void>()
+  const startupEntered = Promise.withResolvers<undefined>()
+  const releaseStartup = Promise.withResolvers<undefined>()
   const interrupted = Promise.withResolvers<string>()
   let startCallbacks = 0
   const { client, process } = await connectFake(async (message, transport) => {
@@ -1001,7 +1025,7 @@ test("canceled late startup owns interrupted results without an unhandled reject
         result: { model: "gpt-5.6-luna", thread: { id: "thread-late" } }
       })
     } else if (message.method === "turn/start") {
-      startupEntered.resolve()
+      startupEntered.resolve(undefined)
       await releaseStartup.promise
       transport.respond({
         id: message.id,
@@ -1019,7 +1043,7 @@ test("canceled late startup owns interrupted results without an unhandled reject
     }
   })
   try {
-    const outcome = runWorkflowScript(
+    const execution = runWorkflowScript(
       "export const meta = { name: 'late', description: 'late startup' }\nreturn await parallel([() => agent('first', { model: 'gpt-5.6-luna' }), () => agent('second', { model: 'gpt-5.6-luna' })])",
       {
         appServer: client,
@@ -1035,17 +1059,24 @@ test("canceled late startup owns interrupted results without an unhandled reject
         runDirectory,
         signal: controller.signal
       }
-    ).then(
-      () => null,
-      (error: unknown) => error
     )
+    const outcome = (async () => {
+      try {
+        await execution
+        return null
+      } catch (error) {
+        return error
+      }
+    })()
     await startupEntered.promise
     controller.abort()
-    releaseStartup.resolve()
+    releaseStartup.resolve(undefined)
     expect(await outcome).toMatchObject({ name: "WorkflowCanceledError" })
     expect(await interrupted.promise).toBe("interrupted")
     // Let the host detect any unobserved eager result rejection after the turn.
-    await new Promise<void>((resolve) => setImmediate(resolve))
+    const nextMacrotask = Promise.withResolvers<undefined>()
+    setImmediate(() => nextMacrotask.resolve(undefined))
+    await nextMacrotask.promise
     expect(startCallbacks).toBe(0)
     expect(
       process.messages.filter((message) => message.method === "turn/start")
@@ -1541,59 +1572,6 @@ test("parses and validates nested structured output, including enums, integers, 
   })
   await client.close()
 })
-
-function structuredRetryHandler(replies: readonly string[]): Handler {
-  let turnCount = 0
-  return (message, process) => {
-    if (message.method === "model/list") {
-      process.respond({
-        id: message.id,
-        result: {
-          data: REQUIRED_APP_SERVER_MODELS.map((model) => ({
-            id: model,
-            model
-          })),
-          nextCursor: null
-        }
-      })
-      return
-    }
-    if (message.method === "thread/start") {
-      process.respond({
-        id: message.id,
-        result: {
-          model: (message.params as Message).model,
-          thread: { id: "thread-retry" }
-        }
-      })
-      return
-    }
-    if (message.method !== "turn/start") {
-      return
-    }
-    turnCount += 1
-    const turnId = `turn-${turnCount}`
-    const text = replies[turnCount - 1] ?? replies.at(-1) ?? "not-json"
-    process.respond({ id: message.id, result: { turn: { id: turnId } } })
-    queueMicrotask(() => {
-      process.respond({
-        method: "item/completed",
-        params: {
-          item: { id: `item-${turnCount}`, text, type: "agentMessage" },
-          threadId: "thread-retry",
-          turnId
-        }
-      })
-      process.respond({
-        method: "turn/completed",
-        params: {
-          threadId: "thread-retry",
-          turn: { error: null, id: turnId, status: "completed" }
-        }
-      })
-    })
-  }
-}
 
 test("retries invalid structured output on the same thread", async () => {
   const schema = {

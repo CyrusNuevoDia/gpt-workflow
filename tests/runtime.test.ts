@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import path from "node:path"
 
 import type {
   AppServerAgentHandle,
@@ -24,9 +24,7 @@ const META = `export const meta = {
 }
 `
 
-function script(body: string, meta = META): string {
-  return `${meta}\n${body}`
-}
+const script = (body: string, meta = META): string => `${meta}\n${body}`
 
 test("parses static literal meta and returns only the remaining body", () => {
   const loaded = parseWorkflowScript(script("return { ok: true }"))
@@ -291,12 +289,12 @@ test("rejects every non-JSON value at the result boundary", async () => {
     )
   )
 
-  expect(
-    (await runWorkflowScript(script("return undefined"))).result
-  ).toBeNull()
-  expect(
-    (await runWorkflowScript(script("const completed = true"))).result
-  ).toBeNull()
+  const undefinedResult = await runWorkflowScript(script("return undefined"))
+  expect(undefinedResult.result).toBeNull()
+  const statementResult = await runWorkflowScript(
+    script("const completed = true")
+  )
+  expect(statementResult.result).toBeNull()
 })
 
 test("validates host-call shapes before invoking host implementations", async () => {
@@ -607,7 +605,7 @@ test("budget without a total reports Infinity remaining", async () => {
 })
 
 test("budget counts latest cumulative output usage per agent", async () => {
-  const runDirectory = mkdtempSync(join(tmpdir(), "gpt-workflow-budget-"))
+  const runDirectory = mkdtempSync(path.join(tmpdir(), "gpt-workflow-budget-"))
   const usageByPrompt: Record<string, AppServerJSONValue[]> = {
     first: [
       {
@@ -653,19 +651,20 @@ test("budget counts latest cumulative output usage per agent", async () => {
         phase: null,
         requestedModel: "test-model",
         resolvedModel: "test-model",
-        result: async () => ({
-          evidence: {
-            itemIds: [],
-            requestedModel: "test-model",
-            resolvedModel: "test-model",
-            terminalStatus: "completed",
-            threadId: `thread-${prompt}`,
-            turnId: `turn-${prompt}`,
-            usage: usages.at(-1) ?? null
-          },
-          result: prompt
-        }),
-        steer: async () => ({ turnId: `turn-${prompt}` }),
+        result: () =>
+          Promise.resolve({
+            evidence: {
+              itemIds: [],
+              requestedModel: "test-model",
+              resolvedModel: "test-model",
+              terminalStatus: "completed",
+              threadId: `thread-${prompt}`,
+              turnId: `turn-${prompt}`,
+              usage: usages.at(-1) ?? null
+            },
+            result: prompt
+          }),
+        steer: () => Promise.resolve({ turnId: `turn-${prompt}` }),
         subscribe: () => () => {},
         threadId: `thread-${prompt}`,
         turnId: `turn-${prompt}`,
@@ -696,7 +695,7 @@ test("budget counts latest cumulative output usage per agent", async () => {
 })
 
 test("streamed usage blocks a later queued agent at the budget cap", async () => {
-  const runDirectory = mkdtempSync(join(tmpdir(), "gpt-workflow-cap-"))
+  const runDirectory = mkdtempSync(path.join(tmpdir(), "gpt-workflow-cap-"))
   const appServer = {
     startAgent: (
       prompt: string,
@@ -722,7 +721,7 @@ test("streamed usage blocks a later queued agent at the budget cap", async () =>
         requestedModel: "test-model",
         resolvedModel: "test-model",
         result: async () => {
-          await new Promise((resolve) => setTimeout(resolve, 5))
+          await Bun.sleep(5)
           return {
             evidence: {
               itemIds: [],
@@ -736,7 +735,7 @@ test("streamed usage blocks a later queued agent at the budget cap", async () =>
             result: prompt
           }
         },
-        steer: async () => ({ turnId: `turn-${prompt}` }),
+        steer: () => Promise.resolve({ turnId: `turn-${prompt}` }),
         subscribe: () => () => {},
         threadId: `thread-${prompt}`,
         turnId: `turn-${prompt}`,
