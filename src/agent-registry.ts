@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import path from "node:path"
 
 export type AgentDefinition = {
   name: string
@@ -45,17 +45,83 @@ export const BUILTIN_AGENT_DEFINITIONS = {
   }
 } as const satisfies Record<string, AgentDefinition>
 
-export async function resolveAgentType(
+const isNodeError = (error: unknown): error is NodeJS.ErrnoException =>
+  error instanceof Error && "code" in error
+
+const isSandbox = (
+  value: unknown
+): value is "read-only" | "workspace-write" | "danger-full-access" =>
+  value === "read-only" ||
+  value === "workspace-write" ||
+  value === "danger-full-access"
+
+const parseAgentDefinition = (
+  value: Record<string, unknown>,
+  source: "project" | "personal"
+): AgentDefinition | null => {
+  if (
+    typeof value.name !== "string" ||
+    typeof value.description !== "string" ||
+    typeof value.developer_instructions !== "string"
+  ) {
+    return null
+  }
+  const sandbox = isSandbox(value.sandbox_mode) ? value.sandbox_mode : undefined
+  return {
+    description: value.description,
+    developerInstructions: value.developer_instructions,
+    name: value.name,
+    ...(typeof value.model === "string" ? { model: value.model } : {}),
+    ...(typeof value.model_reasoning_effort === "string"
+      ? { effort: value.model_reasoning_effort }
+      : {}),
+    ...(sandbox === undefined ? {} : { sandbox }),
+    source
+  }
+}
+
+const loadAgents = async (
+  directory: string,
+  source: "project" | "personal"
+): Promise<AgentDefinition[]> => {
+  let filenames: string[]
+  try {
+    const entries = await readdir(directory)
+    filenames = entries
+      .filter((filename) => filename.endsWith(".toml"))
+      .toSorted()
+  } catch (error) {
+    if (isNodeError(error) && error.code === "ENOENT") {
+      return []
+    }
+    throw error
+  }
+  const agents = await Promise.all(
+    filenames.map(async (filename) => {
+      try {
+        const parsed = Bun.TOML.parse(
+          await readFile(path.join(directory, filename), "utf-8")
+        ) as Record<string, unknown>
+        return parseAgentDefinition(parsed, source)
+      } catch {
+        return null
+      }
+    })
+  )
+  return agents.filter((agent): agent is AgentDefinition => agent !== null)
+}
+
+export const resolveAgentType = async (
   agentType: string,
   options: { cwd?: string; personalDirectory?: string } = {}
-): Promise<AgentDefinition> {
-  const projectDirectory = join(
+): Promise<AgentDefinition> => {
+  const projectDirectory = path.join(
     options.cwd ?? process.cwd(),
     ".codex",
     "agents"
   )
   const personalDirectory =
-    options.personalDirectory ?? join(homedir(), ".codex", "agents")
+    options.personalDirectory ?? path.join(homedir(), ".codex", "agents")
   const projectAgents = await loadAgents(projectDirectory, "project")
   const projectMatch = projectAgents.find((agent) => agent.name === agentType)
   if (projectMatch) {
@@ -83,73 +149,4 @@ export async function resolveAgentType(
   throw new WorkflowArgumentError(
     `unknown agent type "${agentType}"; available agent types: ${available.join(", ")}`
   )
-}
-
-async function loadAgents(
-  directory: string,
-  source: "project" | "personal"
-): Promise<AgentDefinition[]> {
-  let filenames: string[]
-  try {
-    filenames = (await readdir(directory))
-      .filter((filename) => filename.endsWith(".toml"))
-      .toSorted()
-  } catch (error) {
-    if (isNodeError(error) && error.code === "ENOENT") {
-      return []
-    }
-    throw error
-  }
-  const agents = await Promise.all(
-    filenames.map(async (filename) => {
-      try {
-        const parsed = Bun.TOML.parse(
-          await readFile(join(directory, filename), "utf-8")
-        ) as Record<string, unknown>
-        return parseAgentDefinition(parsed, source)
-      } catch {
-        return null
-      }
-    })
-  )
-  return agents.filter((agent): agent is AgentDefinition => agent !== null)
-}
-
-function parseAgentDefinition(
-  value: Record<string, unknown>,
-  source: "project" | "personal"
-): AgentDefinition | null {
-  if (
-    typeof value.name !== "string" ||
-    typeof value.description !== "string" ||
-    typeof value.developer_instructions !== "string"
-  ) {
-    return null
-  }
-  const sandbox = isSandbox(value.sandbox_mode) ? value.sandbox_mode : undefined
-  return {
-    description: value.description,
-    developerInstructions: value.developer_instructions,
-    name: value.name,
-    ...(typeof value.model === "string" ? { model: value.model } : {}),
-    ...(typeof value.model_reasoning_effort === "string"
-      ? { effort: value.model_reasoning_effort }
-      : {}),
-    ...(sandbox === undefined ? {} : { sandbox }),
-    source
-  }
-}
-
-function isSandbox(
-  value: unknown
-): value is "read-only" | "workspace-write" | "danger-full-access" {
-  return (
-    value === "read-only" ||
-    value === "workspace-write" ||
-    value === "danger-full-access"
-  )
-}
-
-function isNodeError(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && "code" in error
 }

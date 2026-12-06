@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { readdir, readFile } from "node:fs/promises"
-import { dirname, isAbsolute, resolve } from "node:path"
+import nodePath from "node:path"
 import { createContext, runInContext, Script } from "node:vm"
 
 import type {
@@ -17,6 +17,15 @@ import {
   AppServerTimeoutError,
   AppServerTurnError
 } from "./app-server.js"
+import {
+  AgentExecutionError,
+  describeError
+} from "./runtime-agent-execution-error.js"
+import {
+  isPlainJSONObject,
+  LiteralMetaParser
+} from "./runtime-literal-meta-parser.js"
+import { WorkflowLoadError } from "./runtime-workflow-load-error.js"
 import { WorkflowJournal } from "./workflow-journal.js"
 import {
   resolveWorkflowCaps,
@@ -27,7 +36,6 @@ import type { WorkflowCapOptions, WorkflowUsage } from "./workflow-state.js"
 import {
   findStoredWorkflowRuns,
   isDirectory,
-  isSafePathSegment,
   workflowRunDirectory
 } from "./workflow-storage.js"
 import { createWorkflowWorktree } from "./worktree.js"
@@ -135,22 +143,13 @@ export type WorkflowExecution = {
   workflowRunId: string
 }
 
+export { WorkflowLoadError } from "./runtime-workflow-load-error.js"
+
 const DATE_ERROR =
   "Date.now() / new Date() are unavailable in workflow scripts (breaks resume). Stamp results after the workflow returns, or pass timestamps via args."
 const RANDOM_ERROR =
   "Math.random() is unavailable in workflow scripts (breaks resume). For N independent samples, include the index in the agent label or prompt."
-const NUMBER_LITERAL_PATTERN = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/
-const CONTINUED_LITERAL_PATTERN = /^(?:in|instanceof)\b/
-const AGENT_ORDINAL_PATTERN = /:agent-(\d+)$/
-const HEX_DIGIT_PATTERN = /^[0-9a-fA-F]$/
-const IDENTIFIER_START_PATTERN = /^[A-Za-z_$]$/
-const WHITESPACE_PATTERN = /\s/
-export class WorkflowLoadError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options)
-    this.name = "WorkflowLoadError"
-  }
-}
+const AGENT_ORDINAL_PATTERN = /:agent-(?<ordinal>\d+)$/u
 
 export class JSONBoundaryError extends Error {
   constructor(message: string) {
@@ -159,494 +158,27 @@ export class JSONBoundaryError extends Error {
   }
 }
 
-class AgentExecutionError extends Error {
-  constructor(error: unknown, options: ErrorOptions) {
-    super(describeError(error), options)
-    this.name = "AgentExecutionError"
-  }
-}
-
-class LiteralMetaParser {
-  private readonly fileName: string
-  private index = 0
-  private readonly source: string
-
-  constructor(source: string, fileName: string) {
-    this.source = source
-    this.fileName = fileName
-  }
-
-  parse(): LoadedWorkflowScript {
-    this.skipTrivia()
-    this.expectWord("export")
-    this.expectWord("const")
-    this.expectWord("meta")
-    this.skipTrivia()
-    this.expectCharacter("=")
-
-    const value = this.parseLiteral()
-    this.validateMeta(value)
-
-    const sawLineBreak = this.skipTrivia()
-    if (this.source[this.index] === ";") {
-      this.index += 1
-    } else if (this.index < this.source.length && !sawLineBreak) {
-      this.fail("meta must be the first complete statement")
-    } else if (this.canContinueLiteralExpression()) {
-      this.fail("meta must end before the workflow body")
-    }
-
-    return {
-      body: this.source.slice(this.index),
-      meta: value as unknown as WorkflowMeta
-    }
-  }
-
-  private parseLiteral(): JSONValue {
-    this.skipTrivia()
-    const character = this.source[this.index]
-
-    if (character === "{") {
-      return this.parseObject()
-    }
-    if (character === "[") {
-      return this.parseArray()
-    }
-    if (character === "'" || character === '"') {
-      return this.parseString()
-    }
-    if (character === "-" || this.isDigit(character)) {
-      return this.parseNumber()
-    }
-
-    const word = this.readIdentifier()
-    if (word === "true") {
-      return true
-    }
-    if (word === "false") {
-      return false
-    }
-    if (word === "null") {
-      return null
-    }
-
-    this.fail(
-      word
-        ? `meta contains non-literal identifier ${JSON.stringify(word)}`
-        : "meta value must be a pure object, array, string, number, boolean, or null literal"
-    )
-  }
-
-  private parseObject(): JSONObject {
-    this.expectCharacter("{")
-    const result: JSONObject = {}
-    this.skipTrivia()
-
-    if (this.source[this.index] === "}") {
-      this.index += 1
-      return result
-    }
-
-    while (this.index < this.source.length) {
-      this.skipTrivia()
-      if (this.source.startsWith("...", this.index)) {
-        this.fail("meta object spreads are not allowed")
-      }
-
-      const key = this.parsePropertyKey()
-      this.skipTrivia()
-      this.expectCharacter(":")
-      const value = this.parseLiteral()
-      Object.defineProperty(result, key, {
-        configurable: true,
-        enumerable: true,
-        value,
-        writable: true
-      })
-
-      this.skipTrivia()
-      if (this.source[this.index] === "}") {
-        this.index += 1
-        return result
-      }
-      this.expectCharacter(",")
-      this.skipTrivia()
-      if (this.source[this.index] === "}") {
-        this.index += 1
-        return result
-      }
-    }
-
-    this.fail("unterminated meta object")
-  }
-
-  private parseArray(): JSONArray {
-    this.expectCharacter("[")
-    const result: JSONArray = []
-    this.skipTrivia()
-
-    if (this.source[this.index] === "]") {
-      this.index += 1
-      return result
-    }
-
-    while (this.index < this.source.length) {
-      this.skipTrivia()
-      if (this.source[this.index] === "," || this.source[this.index] === "]") {
-        this.fail("meta arrays cannot contain holes")
-      }
-      result.push(this.parseLiteral())
-      this.skipTrivia()
-      if (this.source[this.index] === "]") {
-        this.index += 1
-        return result
-      }
-      this.expectCharacter(",")
-      this.skipTrivia()
-      if (this.source[this.index] === "]") {
-        this.index += 1
-        return result
-      }
-    }
-
-    this.fail("unterminated meta array")
-  }
-
-  private parsePropertyKey(): string {
-    const character = this.source[this.index]
-    if (character === "'" || character === '"') {
-      return this.parseString()
-    }
-
-    if (this.isDigit(character)) {
-      const start = this.index
-      while (this.isDigit(this.source[this.index])) {
-        this.index += 1
-      }
-      return String(Number(this.source.slice(start, this.index)))
-    }
-
-    const key = this.readIdentifier()
-    if (!key || this.source[this.index] === "[") {
-      this.fail(
-        "meta object keys must be static identifiers or string/number literals"
-      )
-    }
-    return key
-  }
-
-  private parseString(): string {
-    const quote = this.source[this.index]
-    this.index += 1
-    let result = ""
-
-    while (this.index < this.source.length) {
-      const character = this.source[this.index]
-      this.index += 1
-      if (character === quote) {
-        return result
-      }
-      if (character === "\n" || character === "\r") {
-        this.fail("meta strings cannot contain an unescaped line break")
-      }
-      if (character !== "\\") {
-        result += character
-        continue
-      }
-
-      result += this.parseStringEscape()
-    }
-
-    this.fail("unterminated meta string")
-  }
-
-  private parseStringEscape(): string {
-    if (this.index >= this.source.length) {
-      this.fail("unterminated meta string")
-    }
-    const escapeSeq = this.source[this.index] ?? ""
-    this.index += 1
-    const escapes: Record<string, string> = {
-      "'": "'",
-      '"': '"',
-      "\\": "\\",
-      0: "\0",
-      b: "\b",
-      f: "\f",
-      n: "\n",
-      r: "\r",
-      t: "\t",
-      v: "\v"
-    }
-    if (escapeSeq in escapes) {
-      return escapes[escapeSeq] ?? ""
-    }
-    if (escapeSeq === "\n") {
-      return ""
-    }
-    if (escapeSeq === "\r") {
-      if (this.source[this.index] === "\n") {
-        this.index += 1
-      }
-      return ""
-    }
-    if (escapeSeq === "x") {
-      return String.fromCharCode(this.readHex(2))
-    }
-    if (escapeSeq === "u") {
-      return this.parseUnicodeEscape()
-    }
-    this.fail(`unsupported escape sequence \\${escapeSeq} in meta string`)
-  }
-
-  private parseUnicodeEscape(): string {
-    if (this.source[this.index] !== "{") {
-      return String.fromCharCode(this.readHex(4))
-    }
-    this.index += 1
-    const start = this.index
-    while (this.isHexDigit(this.source[this.index])) {
-      this.index += 1
-    }
-    if (this.source[this.index] !== "}" || start === this.index) {
-      this.fail("invalid Unicode escape in meta string")
-    }
-    const codePoint = Number.parseInt(this.source.slice(start, this.index), 16)
-    this.index += 1
-    if (!Number.isInteger(codePoint) || codePoint > 0x10_ff_ff) {
-      this.fail("invalid Unicode escape in meta string")
-    }
-    return String.fromCodePoint(codePoint)
-  }
-
-  private parseNumber(): number {
-    const match = NUMBER_LITERAL_PATTERN.exec(this.source.slice(this.index))
-    if (!match) {
-      this.fail("invalid numeric literal in meta")
-    }
-    this.index += match[0].length
-    const value = Number(match[0])
-    if (!Number.isFinite(value)) {
-      this.fail("meta numbers must be finite")
-    }
-    return value
-  }
-
-  private validateMeta(value: JSONValue): void {
-    if (!isPlainJSONObject(value)) {
-      this.fail("meta must be an object literal")
-    }
-    if (typeof value.name !== "string" || value.name.length === 0) {
-      this.fail("meta.name is required and must be a non-empty string")
-    }
-    if (!isSafePathSegment(value.name)) {
-      this.fail(
-        "meta.name must contain only letters, numbers, periods, underscores, and hyphens, and must not be . or .."
-      )
-    }
-    if (
-      typeof value.description !== "string" ||
-      value.description.length === 0
-    ) {
-      this.fail("meta.description is required and must be a non-empty string")
-    }
-    if ("whenToUse" in value && typeof value.whenToUse !== "string") {
-      this.fail("meta.whenToUse must be a string")
-    }
-    if ("phases" in value) {
-      this.validatePhases(value.phases)
-    }
-  }
-
-  private validatePhases(phases: JSONValue): void {
-    if (!Array.isArray(phases)) {
-      this.fail("meta.phases must be an array")
-    }
-    for (const phase of phases) {
-      if (!isPlainJSONObject(phase) || typeof phase.title !== "string") {
-        this.fail("each meta.phases entry must have a string title")
-      }
-      if ("detail" in phase && typeof phase.detail !== "string") {
-        this.fail("meta phase detail must be a string")
-      }
-      if ("model" in phase && typeof phase.model !== "string") {
-        this.fail("meta phase model must be a string")
-      }
-    }
-  }
-
-  private readIdentifier(): string {
-    const start = this.index
-    if (!this.isIdentifierStart(this.source[this.index])) {
-      return ""
-    }
-    this.index += 1
-    while (this.isIdentifierPart(this.source[this.index])) {
-      this.index += 1
-    }
-    return this.source.slice(start, this.index)
-  }
-
-  private canContinueLiteralExpression(): boolean {
-    const character = this.source[this.index]
-    if (character !== undefined && ".([`+-*/%<>=!&|^?:,".includes(character)) {
-      return true
-    }
-    return CONTINUED_LITERAL_PATTERN.test(this.source.slice(this.index))
-  }
-
-  private expectWord(word: string): void {
-    this.skipTrivia()
-    if (this.readIdentifier() !== word) {
-      this.fail(`expected ${word}`)
-    }
-  }
-
-  private expectCharacter(character: string): void {
-    if (this.source[this.index] !== character) {
-      this.fail(`expected ${JSON.stringify(character)}`)
-    }
-    this.index += 1
-  }
-
-  private skipTrivia(): boolean {
-    let sawLineBreak = false
-    while (this.index < this.source.length) {
-      const character = this.source[this.index]
-      if (character !== undefined && WHITESPACE_PATTERN.test(character)) {
-        sawLineBreak ||= character === "\n" || character === "\r"
-        this.index += 1
-        continue
-      }
-      if (this.source.startsWith("//", this.index)) {
-        this.skipLineComment()
-        continue
-      }
-      if (this.source.startsWith("/*", this.index)) {
-        sawLineBreak ||= this.skipBlockComment()
-        continue
-      }
-      break
-    }
-    return sawLineBreak
-  }
-
-  private skipLineComment(): void {
-    this.index += 2
-    while (
-      this.index < this.source.length &&
-      this.source[this.index] !== "\n"
-    ) {
-      this.index += 1
-    }
-  }
-
-  private skipBlockComment(): boolean {
-    this.index += 2
-    let sawLineBreak = false
-    while (this.index < this.source.length) {
-      const character = this.source[this.index]
-      sawLineBreak ||= character === "\n" || character === "\r"
-      if (this.source.startsWith("*/", this.index)) {
-        this.index += 2
-        return sawLineBreak
-      }
-      this.index += 1
-    }
-    this.fail("unterminated comment in meta")
-  }
-
-  private readHex(length: number): number {
-    const value = this.source.slice(this.index, this.index + length)
-    if (
-      value.length !== length ||
-      [...value].some((character) => !this.isHexDigit(character))
-    ) {
-      this.fail("invalid hexadecimal escape in meta string")
-    }
-    this.index += length
-    return Number.parseInt(value, 16)
-  }
-
-  private fail(message: string): never {
-    throw new WorkflowLoadError(`${this.fileName}: ${message}`)
-  }
-
-  private isDigit(character: string | undefined): boolean {
-    return character !== undefined && character >= "0" && character <= "9"
-  }
-
-  private isHexDigit(character: string | undefined): boolean {
-    return character !== undefined && HEX_DIGIT_PATTERN.test(character)
-  }
-
-  private isIdentifierStart(character: string | undefined): boolean {
-    return character !== undefined && IDENTIFIER_START_PATTERN.test(character)
-  }
-
-  private isIdentifierPart(character: string | undefined): boolean {
-    return this.isIdentifierStart(character) || this.isDigit(character)
-  }
-}
-
-export function parseWorkflowScript(
+export const parseWorkflowScript = (
   source: string,
   fileName = "workflow.js"
-): LoadedWorkflowScript {
+): LoadedWorkflowScript => {
   if (typeof source !== "string") {
     throw new WorkflowLoadError(`${fileName}: workflow source must be a string`)
   }
   return new LiteralMetaParser(source, fileName).parse()
 }
 
-function isPlainJSONObject(value: unknown): value is JSONObject {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return false
-  }
-  const prototype = Object.getPrototypeOf(value)
-  if (prototype === null) {
-    return true
-  }
-  if (Object.getPrototypeOf(prototype) !== null) {
-    return false
-  }
-  const objectConstructor = Object.getOwnPropertyDescriptor(
-    prototype,
-    "constructor"
-  )?.value
-  return (
-    typeof objectConstructor === "function" &&
-    objectConstructor.name === "Object"
-  )
-}
+const isAppServerAgentError = (error: unknown): boolean =>
+  error instanceof AppServerTurnError ||
+  error instanceof AppServerResultError ||
+  error instanceof AppServerTimeoutError ||
+  error instanceof AppServerRemoteError
 
-function describeError(error: unknown): string {
-  if (typeof error === "object" && error !== null) {
-    const { message } = error as { message?: unknown }
-    if (typeof message === "string") {
-      return message
-    }
-  }
-  if (typeof error === "string") {
-    return error
-  }
-  return String(error)
-}
-
-function isAppServerAgentError(error: unknown): boolean {
-  return (
-    error instanceof AppServerTurnError ||
-    error instanceof AppServerResultError ||
-    error instanceof AppServerTimeoutError ||
-    error instanceof AppServerRemoteError
-  )
-}
-
-function cloneJSONValue(
+const cloneJSONValue = (
   value: unknown,
   path: string,
   active = new WeakSet<object>()
-): JSONValue {
+): JSONValue => {
   if (value === null) {
     return null
   }
@@ -700,11 +232,11 @@ function cloneJSONValue(
   }
 }
 
-function cloneJSONArray(
+const cloneJSONArray = (
   value: unknown[],
   path: string,
   active: WeakSet<object>
-): JSONArray {
+): JSONArray => {
   const result: JSONArray = []
   for (let index = 0; index < value.length; index += 1) {
     if (!Object.hasOwn(value, index)) {
@@ -750,11 +282,11 @@ function cloneJSONArray(
   return result
 }
 
-function cloneJSONObject(
+const cloneJSONObject = (
   value: object,
   path: string,
   active: WeakSet<object>
-): JSONObject {
+): JSONObject => {
   if (!isPlainJSONObject(value)) {
     throw new JSONBoundaryError(
       `${path}: only plain objects are JSON-compatible`
@@ -783,10 +315,10 @@ function cloneJSONObject(
   return result
 }
 
-function makeBoundaryError(
+const makeBoundaryError = (
   createError: (name: string, message: string) => unknown,
   error: unknown
-): never {
+): never => {
   const name =
     typeof error === "object" &&
     error !== null &&
@@ -796,17 +328,26 @@ function makeBoundaryError(
   throw createError(name, describeError(error))
 }
 
-function makeSafeHostFunction<T extends (...args: never[]) => unknown>(
+const rethrowAcrossBoundary = async (
+  promise: Promise<unknown>,
+  createError: (name: string, message: string) => unknown
+): Promise<unknown> => {
+  try {
+    return await promise
+  } catch (error) {
+    return makeBoundaryError(createError, error)
+  }
+}
+
+const makeSafeHostFunction = <T extends (...args: never[]) => unknown>(
   handler: T,
   createError: (name: string, message: string) => unknown
-): T {
+): T => {
   const safe = (...args: never[]) => {
     try {
       const result = handler(...args)
       if (result instanceof Promise) {
-        return result.catch((error: unknown) =>
-          makeBoundaryError(createError, error)
-        )
+        return rethrowAcrossBoundary(result, createError)
       }
       return result
     } catch (error) {
@@ -881,10 +422,10 @@ type InternalWorkflowExecution = {
 const NESTING_ERROR =
   "workflow() cannot be called from within a child workflow — nesting is limited to one level. Inline the inner script or call its agents directly."
 
-export async function runWorkflowScript(
+export const runWorkflowScript = async (
   source: string,
   options: WorkflowExecutionOptions = {}
-): Promise<WorkflowExecution> {
+): Promise<WorkflowExecution> => {
   const fileName = options.fileName ?? "workflow.js"
   const loaded = parseWorkflowScript(source, fileName)
   const workflowRunId =
@@ -934,7 +475,8 @@ export async function runWorkflowScript(
     rootOptions: options,
     state,
     workflowDirectory:
-      options.workflowDirectory ?? resolve(process.cwd(), ".codex", "workflows")
+      options.workflowDirectory ??
+      nodePath.resolve(process.cwd(), ".codex", "workflows")
   }
   const execution = await executeWorkflow(
     loaded,
@@ -952,12 +494,12 @@ export async function runWorkflowScript(
   }
 }
 
-async function resolveRunDirectory(
+const resolveRunDirectory = async (
   workflowName: string,
   workflowRunId: string,
   projectDirectory: string,
   options: WorkflowExecutionOptions
-): Promise<string | null> {
+): Promise<string | null> => {
   if (options.runDirectory !== undefined) {
     if (
       options.resumeFromRunId !== undefined &&
@@ -995,13 +537,13 @@ async function resolveRunDirectory(
   return match.directory
 }
 
-async function executeWorkflow(
+const executeWorkflow = async (
   loaded: LoadedWorkflowScript,
   input: JSONValue | undefined,
   fileName: string,
   depth: number,
   runContext: WorkflowRunContext
-): Promise<InternalWorkflowExecution> {
+): Promise<InternalWorkflowExecution> => {
   const events: WorkflowEvent[] = []
   const failures: WorkflowFailure[] = []
   let currentPhase: string | null = null
@@ -1212,7 +754,7 @@ async function executeWorkflow(
         failures.push({
           agentId,
           index: Math.trunc(
-            Number(agentId.match(AGENT_ORDINAL_PATTERN)?.[1] ?? "0")
+            Number(agentId.match(AGENT_ORDINAL_PATTERN)?.groups?.ordinal ?? "0")
           ),
           kind: "agent",
           message: error.message
@@ -1376,37 +918,42 @@ async function executeWorkflow(
     return true
   }
 
+  const runParallelSlot = async (
+    thunk: unknown,
+    index: number
+  ): Promise<JSONValue> => {
+    try {
+      // Thunks start on a later microtask, never synchronously inside parallel().
+      await Promise.resolve()
+      if (typeof thunk !== "function") {
+        throw new TypeError("parallel() entries must be thunks")
+      }
+      const slotValue = await (thunk as () => unknown)()
+      return marshal(
+        slotValue === undefined ? null : (slotValue as JSONValue),
+        `parallel[${index}]`
+      )
+    } catch (error) {
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        (error as { name?: unknown }).name === "WorkflowCanceledError"
+      ) {
+        throw error
+      }
+      failures.push({
+        index,
+        kind: "parallel",
+        message: describeError(error)
+      })
+      return null
+    }
+  }
+
   const parallel = makeSafeHostFunction((thunks: unknown) => {
     assertCollection("parallel", thunks)
     const slots = (thunks as unknown[]).map((thunk, index) =>
-      Promise.resolve()
-        .then(() => {
-          if (typeof thunk !== "function") {
-            throw new TypeError("parallel() entries must be thunks")
-          }
-          return (thunk as () => unknown)()
-        })
-        .then((slotValue) =>
-          marshal(
-            slotValue === undefined ? null : (slotValue as JSONValue),
-            `parallel[${index}]`
-          )
-        )
-        .catch((error: unknown) => {
-          if (
-            typeof error === "object" &&
-            error !== null &&
-            (error as { name?: unknown }).name === "WorkflowCanceledError"
-          ) {
-            throw error
-          }
-          failures.push({
-            index,
-            kind: "parallel",
-            message: describeError(error)
-          })
-          return null
-        })
+      runParallelSlot(thunk, index)
     )
     return Promise.all(slots).then((results) =>
       marshal(results, "parallel result")
@@ -1430,12 +977,12 @@ async function executeWorkflow(
           )
         }
         try {
-          const callback = stages[stage]
-          if (typeof callback !== "function") {
+          const stageFunction = stages[stage]
+          if (typeof stageFunction !== "function") {
             throw new TypeError("pipeline() stages must be functions")
           }
           const next = await (
-            callback as (
+            stageFunction as (
               previous: unknown,
               original: unknown,
               index: number
@@ -1538,21 +1085,22 @@ async function executeWorkflow(
   }
 }
 
-async function loadReferencedWorkflow(
+const loadReferencedWorkflow = async (
   reference: WorkflowReference,
   currentFileName: string,
   workflowDirectory: string
-): Promise<{ loaded: LoadedWorkflowScript; fileName: string }> {
+): Promise<{ loaded: LoadedWorkflowScript; fileName: string }> => {
   if (typeof reference === "string") {
-    const names = (
-      await readdir(workflowDirectory, { withFileTypes: true }).catch(() => [])
-    )
+    const entries = await readdir(workflowDirectory, {
+      withFileTypes: true
+    }).catch(() => [])
+    const names = entries
       .filter((entry) => entry.isFile() && entry.name.endsWith(".js"))
       .map((entry) => entry.name)
       .toSorted()
     const workflows = await Promise.all(
       names.map(async (name) => {
-        const fileName = resolve(workflowDirectory, name)
+        const fileName = nodePath.resolve(workflowDirectory, name)
         return {
           fileName,
           loaded: parseWorkflowScript(
@@ -1573,41 +1121,44 @@ async function loadReferencedWorkflow(
       `workflow(${JSON.stringify(reference)}): no workflow with that name. Available: ${available.join(", ")}`
     )
   }
-  const fileName = isAbsolute(reference.scriptPath)
+  const fileName = nodePath.isAbsolute(reference.scriptPath)
     ? reference.scriptPath
-    : resolve(dirname(currentFileName), reference.scriptPath)
+    : nodePath.resolve(nodePath.dirname(currentFileName), reference.scriptPath)
   return {
     fileName,
     loaded: parseWorkflowScript(await readFile(fileName, "utf-8"), fileName)
   }
 }
 
-function waitForCancellation<T>(
+const waitForCancellation = <T>(
   promise: Promise<T>,
   signal: AbortSignal
-): Promise<T> {
+): Promise<T> => {
   if (signal.aborted) {
     throw new WorkflowCanceledError()
   }
-  return new Promise<T>((resolvePromise, reject) => {
-    const onAbort = () => reject(new WorkflowCanceledError())
-    signal.addEventListener("abort", onAbort, { once: true })
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort)
-        resolvePromise(value)
-      },
-      (error: unknown) => {
-        signal.removeEventListener("abort", onAbort)
-        reject(error)
-      }
-    )
-  })
+  const cancellable = Promise.withResolvers<T>()
+  const onAbort = () => cancellable.reject(new WorkflowCanceledError())
+  signal.addEventListener("abort", onAbort, { once: true })
+  const settle = async () => {
+    let value: T
+    try {
+      value = await promise
+    } catch (error) {
+      signal.removeEventListener("abort", onAbort)
+      cancellable.reject(error)
+      return
+    }
+    signal.removeEventListener("abort", onAbort)
+    cancellable.resolve(value)
+  }
+  void settle()
+  return cancellable.promise
 }
 
-function extractOutputTokens(
+const extractOutputTokens = (
   usage: AppServerJSONValue | null | undefined
-): number {
+): number => {
   if (usage === null || usage === undefined || typeof usage !== "object") {
     return 0
   }
@@ -1630,12 +1181,12 @@ function extractOutputTokens(
   )
 }
 
-function readUsageTokenField(
+const readUsageTokenField = (
   usage: Record<string, AppServerJSONValue>,
   nested: Record<string, AppServerJSONValue> | undefined,
   camelCase: string,
   snakeCase: string
-): number {
+): number => {
   for (const value of [
     usage[camelCase],
     usage[snakeCase],
