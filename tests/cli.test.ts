@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+
 import { REQUIRED_APP_SERVER_MODELS } from "../src/app-server.js"
 import { runCLI } from "../src/cli.js"
 import type {
@@ -564,22 +565,22 @@ describe("inspection subcommands", () => {
 })
 
 describe("usage validation", () => {
-  test.each([
-    "--version",
-    "-V"
-  ])("%s prints the package version", async (flag) => {
-    const output: string[] = []
-    const errors: string[] = []
-    expect(
-      await runCLI([flag], {
-        readVersion: () => Promise.resolve("1.2.3"),
-        writeError: (text) => errors.push(text),
-        writeOutput: (text) => output.push(text)
-      })
-    ).toBe(0)
-    expect(output).toEqual(["1.2.3\n"])
-    expect(errors).toEqual([])
-  })
+  test.each(["--version", "-V"])(
+    "%s prints the package version",
+    async (flag) => {
+      const output: string[] = []
+      const errors: string[] = []
+      expect(
+        await runCLI([flag], {
+          readVersion: () => Promise.resolve("1.2.3"),
+          writeError: (text) => errors.push(text),
+          writeOutput: (text) => output.push(text)
+        })
+      ).toBe(0)
+      expect(output).toEqual(["1.2.3\n"])
+      expect(errors).toEqual([])
+    }
+  )
 
   test("documents all commands and keeps invalid invocations off stdout", async () => {
     const output: string[] = []
@@ -663,35 +664,32 @@ describe("usage validation", () => {
     expect(errors.join("")).toContain("Usage:")
   })
 
-  test.each([
-    "0",
-    "-1",
-    "1.5",
-    "Infinity",
-    "NaN"
-  ])("rejects invalid turn timeout %s before starting a run", async (turnTimeout) => {
-    const output: string[] = []
-    const errors: string[] = []
-    const args =
-      turnTimeout === "-1"
-        ? ["run", "--turn-timeout-ms=-1", "workflow.js"]
-        : ["run", "--turn-timeout-ms", turnTimeout, "workflow.js"]
-    expect(
-      await runCLI(args, {
-        connect: () => Promise.reject(new Error("must not connect")),
-        makeRunId: () => {
-          throw new Error("invalid timeout must not mint a run ID")
-        },
-        writeError: (text) => errors.push(text),
-        writeOutput: (text) => output.push(text)
-      })
-    ).toBe(1)
-    expect(output).toEqual([])
-    expect(errors.join("")).toContain(
-      "--turn-timeout-ms must be a finite positive integer"
-    )
-    expect(errors.join("")).toContain("Usage:")
-  })
+  test.each(["0", "-1", "1.5", "Infinity", "NaN"])(
+    "rejects invalid turn timeout %s before starting a run",
+    async (turnTimeout) => {
+      const output: string[] = []
+      const errors: string[] = []
+      const args =
+        turnTimeout === "-1"
+          ? ["run", "--turn-timeout-ms=-1", "workflow.js"]
+          : ["run", "--turn-timeout-ms", turnTimeout, "workflow.js"]
+      expect(
+        await runCLI(args, {
+          connect: () => Promise.reject(new Error("must not connect")),
+          makeRunId: () => {
+            throw new Error("invalid timeout must not mint a run ID")
+          },
+          writeError: (text) => errors.push(text),
+          writeOutput: (text) => output.push(text)
+        })
+      ).toBe(1)
+      expect(output).toEqual([])
+      expect(errors.join("")).toContain(
+        "--turn-timeout-ms must be a finite positive integer"
+      )
+      expect(errors.join("")).toContain("Usage:")
+    }
+  )
 })
 
 function execution(runDirectoryPath: string): WorkflowExecution {

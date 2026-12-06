@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
+
 import { Ajv, type AnySchema, type ValidateFunction } from "ajv"
+
 import { type AgentDefinition, resolveAgentType } from "./agent-registry.js"
 
 const SENSITIVE_EVENT_KEY =

@@ -54,10 +54,7 @@ export type {
   RunSummaryStatus,
   RunTokenTotals
 } from "./run-inspection.js"
-export {
-  listRunSummaries,
-  readRunStatus
-} from "./run-inspection.js"
+export { listRunSummaries, readRunStatus } from "./run-inspection.js"
 export type {
   JSONArray,
   JSONObject,
