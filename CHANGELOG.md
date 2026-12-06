@@ -1,5 +1,11 @@
 # gpt-workflow
 
+## 0.4.5
+
+### Patch Changes
+
+- 5796a53: The Python package is now published from CI through PyPI trusted publishing instead of a stored API token. There are no API changes.
+
 ## 0.4.4
 
 ### Patch Changes
