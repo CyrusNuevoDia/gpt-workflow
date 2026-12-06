@@ -1,5 +1,5 @@
 import { readdir, readFile } from "node:fs/promises"
-import { basename, join, resolve } from "node:path"
+import path from "node:path"
 
 type Registry = "npm" | "pypi"
 type CheckArtifacts = (registryJSON: string) => "complete" | "pending"
@@ -7,7 +7,7 @@ type CheckArtifacts = (registryJSON: string) => "complete" | "pending"
 const verificationTimeoutMS = 300_000
 const requestTimeoutMS = 10_000
 
-async function loadNPMArtifact(tarball: string): Promise<CheckArtifacts> {
+const loadNPMArtifact = async (tarball: string): Promise<CheckArtifacts> => {
   const hash = new Bun.CryptoHasher("sha512")
     .update(await readFile(tarball))
     .digest("base64")
@@ -22,14 +22,16 @@ async function loadNPMArtifact(tarball: string): Promise<CheckArtifacts> {
     }
     if (local !== integrity) {
       throw new Error(
-        `npm artifact mismatch for ${basename(tarball)}: local=${local} remote=${integrity}`
+        `npm artifact mismatch for ${path.basename(tarball)}: local=${local} remote=${integrity}`
       )
     }
     return "complete"
   }
 }
 
-async function loadPyPIArtifacts(directory: string): Promise<CheckArtifacts> {
+const loadPyPIArtifacts = async (
+  directory: string
+): Promise<CheckArtifacts> => {
   const names = await readdir(directory)
   const wheels = names.filter((name) => name.endsWith(".whl"))
   const sdists = names.filter((name) => name.endsWith(".tar.gz"))
@@ -45,7 +47,7 @@ async function loadPyPIArtifacts(directory: string): Promise<CheckArtifacts> {
           [
             name,
             new Bun.CryptoHasher("sha256")
-              .update(await readFile(join(directory, name)))
+              .update(await readFile(path.join(directory, name)))
               .digest("hex")
           ] as const
       )
@@ -79,31 +81,31 @@ async function loadPyPIArtifacts(directory: string): Promise<CheckArtifacts> {
   }
 }
 
-export async function verifyNPMArtifact(
+export const verifyNPMArtifact = async (
   tarball: string,
   registryJSON: string
-): Promise<void> {
+): Promise<void> => {
   const check = await loadNPMArtifact(tarball)
   check(registryJSON)
 }
 
-export async function verifyPyPIArtifacts(
+export const verifyPyPIArtifacts = async (
   directory: string,
   registryJSON: string
-): Promise<void> {
+): Promise<void> => {
   const check = await loadPyPIArtifacts(directory)
   if (check(registryJSON) === "pending") {
     throw new Error("PyPI registry response is missing expected artifacts")
   }
 }
 
-async function fetchRegistry(
+const fetchRegistry = async (
   registryURL: URL,
   timeoutMS: number
 ): Promise<
   | { kind: "response"; status: number; body: string }
   | { kind: "failure"; message: string }
-> {
+> => {
   try {
     const response = await fetch(registryURL, {
       redirect: "manual",
@@ -119,12 +121,12 @@ async function fetchRegistry(
   }
 }
 
-export async function waitForRegistryArtifacts(
+export const waitForRegistryArtifacts = async (
   registry: Registry,
   artifact: string,
   registryURL: URL,
   timeoutMS: number
-): Promise<void> {
+): Promise<void> => {
   const check =
     registry === "npm"
       ? await loadNPMArtifact(artifact)
@@ -172,8 +174,8 @@ export async function waitForRegistryArtifacts(
   )
 }
 
-async function main(): Promise<void> {
-  const [, , registry, artifact, response, mode] = process.argv
+const main = async (): Promise<void> => {
+  const [registry, artifact, response, mode] = process.argv.slice(2)
   if (
     !(artifact && response) ||
     (registry !== "npm" && registry !== "pypi") ||
@@ -186,24 +188,24 @@ async function main(): Promise<void> {
   if (mode === "--wait") {
     await waitForRegistryArtifacts(
       registry,
-      resolve(artifact),
+      path.resolve(artifact),
       new URL(response),
       verificationTimeoutMS
     )
   } else {
-    const registryJSON = await readFile(resolve(response), "utf-8")
-    if (registry === "npm") {
-      await verifyNPMArtifact(resolve(artifact), registryJSON)
-    } else {
-      await verifyPyPIArtifacts(resolve(artifact), registryJSON)
-    }
+    const registryJSON = await readFile(path.resolve(response), "utf-8")
+    await (registry === "npm"
+      ? verifyNPMArtifact(path.resolve(artifact), registryJSON)
+      : verifyPyPIArtifacts(path.resolve(artifact), registryJSON))
   }
   console.log(`${registry} artifact verification: PASS`)
 }
 
 if (import.meta.main) {
-  main().catch((error: unknown) => {
+  try {
+    await main()
+  } catch (error: unknown) {
     console.error(error instanceof Error ? error.message : String(error))
     process.exitCode = 1
-  })
+  }
 }
