@@ -255,6 +255,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      id-token: write # PyPI trusted publishing
     steps:
       - uses: actions/checkout@v6
         name: checkout
@@ -290,8 +291,6 @@ jobs:
         name: publish[pypi]
         with:
           packages-dir: dist
-          password: ${{ secrets.PYPI_TOKEN }}
-          user: __token__
       - name: verify[pypi]
         env:
           VERSION: ${{ needs.build.outputs.version }}
