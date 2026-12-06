@@ -90,7 +90,7 @@ export async function listRunSummaries(cwd: string): Promise<RunSummary[]> {
   const summaries = await Promise.all(
     runs.map(({ directory, runId }) => readRunSummary(directory, runId))
   )
-  return summaries.sort((left, right) => {
+  return summaries.toSorted((left, right) => {
     if (left.startedAt === null) {
       return right.startedAt === null
         ? left.runId.localeCompare(right.runId)

@@ -792,7 +792,7 @@ test("parses all mirrored workflows and executes parity-10 runtime guards offlin
   const directory = new URL("../.codex/workflows/", import.meta.url)
   const files = readdirSync(directory)
     .filter((file) => file.endsWith(".js"))
-    .sort()
+    .toSorted()
 
   expect(files).toHaveLength(13)
   for (const file of files) {

@@ -3,7 +3,7 @@ import { expect, test } from "bun:test"
 import * as api from "../src/index.js"
 
 test("publishes only the deliberate runtime and App Server values", () => {
-  expect(Object.keys(api).sort()).toEqual([
+  expect(Object.keys(api).toSorted()).toEqual([
     "AppServerClient",
     "AppServerError",
     "AppServerModelError",

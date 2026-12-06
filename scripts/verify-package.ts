@@ -10,7 +10,6 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
 
 type PackResult = {
   filename: string
@@ -214,7 +213,7 @@ async function expectedPackedPaths(): Promise<string[]> {
   if (new Set(files).size !== files.length) {
     throw new Error("package.json#files contains duplicate paths")
   }
-  return [...files, "README.md", "package.json"].sort()
+  return [...files, "README.md", "package.json"].toSorted()
 }
 
 async function assertNoDebris(): Promise<void> {

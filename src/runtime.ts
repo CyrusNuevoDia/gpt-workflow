@@ -1211,9 +1211,8 @@ async function executeWorkflow(
         }
         failures.push({
           agentId,
-          index: Number.parseInt(
-            agentId.match(AGENT_ORDINAL_PATTERN)?.[1] ?? "0",
-            10
+          index: Math.trunc(
+            Number(agentId.match(AGENT_ORDINAL_PATTERN)?.[1] ?? "0")
           ),
           kind: "agent",
           message: error.message
@@ -1550,7 +1549,7 @@ async function loadReferencedWorkflow(
     )
       .filter((entry) => entry.isFile() && entry.name.endsWith(".js"))
       .map((entry) => entry.name)
-      .sort()
+      .toSorted()
     const workflows = await Promise.all(
       names.map(async (name) => {
         const fileName = resolve(workflowDirectory, name)

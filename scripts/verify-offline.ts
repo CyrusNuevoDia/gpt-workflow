@@ -104,7 +104,7 @@ export async function runOfflineVerification(): Promise<OfflineVerificationResul
   const discovered = workflowFiles
     .filter((entry) => entry.isFile() && entry.name.endsWith(".js"))
     .map((entry) => entry.name)
-    .sort()
+    .toSorted()
   const matrix = buildInvocationMatrix(discovered)
   const invocations = matrix.map(makeInvocationRecord)
   const commandEvidence = {
