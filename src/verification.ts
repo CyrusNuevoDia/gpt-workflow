@@ -801,19 +801,13 @@ export const appendVerificationEvent = async (
   await appendFile(eventsPath, `${JSON.stringify(event)}\n`)
 }
 
-const appendEventLine = async (
-  eventsPath: string,
-  event: unknown,
-  writeErrors: string[]
-): Promise<void> => {
-  try {
-    await appendFile(eventsPath, `${JSON.stringify(event)}\n`)
-  } catch (error) {
+const recordWriteError =
+  (writeErrors: string[]) =>
+  (reason: unknown): void => {
     writeErrors.push(
-      redactText(error instanceof Error ? error.message : String(error))
+      redactText(reason instanceof Error ? reason.message : String(reason))
     )
   }
-}
 
 export class VerificationArtifactWriter {
   readonly verifierRunId: string
@@ -858,9 +852,9 @@ export class VerificationArtifactWriter {
           ])
       )
     }
-    this.writeTail = this.writeTail.then(() =>
-      appendEventLine(this.eventsPath, event, this.writeErrors)
-    )
+    this.writeTail = this.writeTail
+      .then(() => appendFile(this.eventsPath, `${JSON.stringify(event)}\n`))
+      .catch(recordWriteError(this.writeErrors))
   }
 
   async flush(): Promise<void> {
