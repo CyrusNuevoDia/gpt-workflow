@@ -27,7 +27,6 @@ const fakeHandle = (result: JSONValue): AppServerAgentHandle => ({
   agentId: "fake-agent",
   eventLog: [],
   events: {
-    // biome-ignore lint/suspicious/noEmptyBlockStatements: ignore
     async *[Symbol.asyncIterator]() {}
   },
   interrupt: async () => undefined,
@@ -245,8 +244,9 @@ test("cancellation is shared with queued child work", async () => {
       signal: controller.signal
     }
   )
+  // oxlint-disable-next-line no-unmodified-loop-condition -- the agent callback sets started
   while (!started) {
-    // biome-ignore lint/performance/noAwaitInLoops: ignore
+    // oxlint-disable-next-line no-await-in-loop -- yield until the agent starts
     await Promise.resolve()
   }
   controller.abort()
@@ -443,7 +443,7 @@ test("journal replay is byte-identical, repeatable, and invalidates the later pr
   `,
     "resume-probe"
   )
-  // biome-ignore lint/style/noIncrementDecrement: ignore
+  // oxlint-disable-next-line no-plusplus -- counts resumed live calls
   const liveAgent = async () => `live-${++liveCalls}`
   try {
     const first = await runWorkflowScript(source, {

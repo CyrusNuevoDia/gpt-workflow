@@ -1531,10 +1531,13 @@ test("parses and validates nested structured output, including enums, integers, 
     tags: ["math"],
     tier: "pro"
   })
+  // A missing turn/start message should throw and fail the test.
+  // oxlint-disable no-unsafe-optional-chaining
   const wireSchema = (
     process.messages.find((message) => message.method === "turn/start")
       ?.params as Message
   ).outputSchema as Message
+  // oxlint-enable no-unsafe-optional-chaining
   expect(wireSchema.additionalProperties).toBe(false)
   expect((wireSchema.properties as Message).nested).toMatchObject({
     additionalProperties: false
@@ -1628,6 +1631,7 @@ test("retries invalid structured output on the same thread", async () => {
     outputSchema: { additionalProperties: false }
   })
   expect(
+    // oxlint-disable-next-line no-unsafe-optional-chaining -- a missing turn should fail the test
     ((turns[1]?.params as Message).input as Message[])[0]?.text as string
   ).toContain("not valid JSON")
   await corrected.client.close()

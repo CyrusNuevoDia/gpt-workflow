@@ -186,7 +186,7 @@ async function readFirstRecord(
   while (offset < size) {
     const length = Math.min(READ_CHUNK_SIZE, size - offset)
     const buffer = Buffer.alloc(length)
-    // biome-ignore lint/performance/noAwaitInLoops: Boundary reads must advance sequentially until a complete line is found.
+    // oxlint-disable-next-line no-await-in-loop -- Boundary reads must advance sequentially until a complete line is found.
     const { bytesRead } = await file.read(buffer, 0, length, offset)
     if (bytesRead === 0) {
       break
@@ -215,7 +215,7 @@ async function readLastRecord(
     const start = Math.max(0, offset - READ_CHUNK_SIZE)
     const length = offset - start
     const buffer = Buffer.alloc(length)
-    // biome-ignore lint/performance/noAwaitInLoops: Boundary reads must advance sequentially until a complete line is found.
+    // oxlint-disable-next-line no-await-in-loop -- Boundary reads must advance sequentially until a complete line is found.
     const { bytesRead } = await file.read(buffer, 0, length, start)
     pending = buffer.toString("utf8", 0, bytesRead) + pending
     offset = start

@@ -84,7 +84,7 @@ export type WorkflowInvocationPlan = {
   resumeLeg?: "R1" | "R2" | "R3"
 }
 
-export interface WorkflowInvocationRecord extends WorkflowInvocationPlan {
+export type WorkflowInvocationRecord = WorkflowInvocationPlan & {
   checks: {
     total: number
     nonInfo: number
@@ -251,6 +251,7 @@ let redactionCount = 0
 export function redactText(value: string): string {
   let result = value
   for (const pattern of SECRET_PATTERNS) {
+    // oxlint-disable-next-line no-loop-func -- the callback runs synchronously inside replace
     result = result.replace(pattern, (match) => {
       redactionCount += 1
       if (BEARER_PREFIX.test(match)) {

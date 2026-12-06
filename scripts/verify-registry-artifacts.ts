@@ -134,7 +134,7 @@ export async function waitForRegistryArtifacts(
   let lastObservation = "no response"
   while (performance.now() < deadline) {
     const remainingMS = Math.max(1, Math.floor(deadline - performance.now()))
-    // biome-ignore lint/performance/noAwaitInLoops: Each probe depends on the outcome of the previous one.
+    // oxlint-disable-next-line no-await-in-loop -- Each probe depends on the outcome of the previous one.
     const result = await fetchRegistry(
       registryURL,
       Math.min(remainingMS, requestTimeoutMS)
@@ -162,6 +162,7 @@ export async function waitForRegistryArtifacts(
     const waitMS = Math.min(intervalMS, deadline - performance.now())
     if (waitMS > 0) {
       console.log(`${registry} verification pending (${lastObservation})`)
+      // oxlint-disable-next-line no-await-in-loop -- polling backs off between probes
       await Bun.sleep(Math.ceil(waitMS))
     }
     intervalMS = Math.min(2 * intervalMS, 60_000)
