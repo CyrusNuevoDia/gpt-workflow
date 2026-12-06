@@ -1,6 +1,14 @@
 import { cpus } from "node:os"
 
 import type { AppServerAgentHandle } from "./app-server.js"
+import { AgentQueue } from "./workflow-state-agent-queue.js"
+import { WorkflowBudgetExceededError } from "./workflow-state-budget-exceeded-error.js"
+import { WorkflowCanceledError } from "./workflow-state-canceled-error.js"
+import { WorkflowCapError } from "./workflow-state-cap-error.js"
+
+export { WorkflowBudgetExceededError } from "./workflow-state-budget-exceeded-error.js"
+export { WorkflowCanceledError } from "./workflow-state-canceled-error.js"
+export { WorkflowCapError } from "./workflow-state-cap-error.js"
 
 export type WorkflowCaps = {
   maxAgentsPerRun: number
@@ -41,98 +49,6 @@ export type WorkflowBudgetState = {
   remaining: () => number
   spent: () => number
   total: number | null
-}
-
-type ScheduledTask = {
-  reject: (error: unknown) => void
-  resolve: (value: unknown) => void
-  run: () => Promise<unknown>
-}
-
-export class WorkflowCanceledError extends Error {
-  constructor() {
-    super("workflow run was cancelled")
-    this.name = "WorkflowCanceledError"
-  }
-}
-
-export class WorkflowCapError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = "WorkflowCapError"
-  }
-}
-
-export class WorkflowBudgetExceededError extends WorkflowCapError {
-  constructor(message: string) {
-    super(message)
-    this.name = "WorkflowBudgetExceededError"
-  }
-}
-
-class AgentQueue {
-  private readonly pending: ScheduledTask[] = []
-  private readonly limit: number
-  private readonly onPeak: (peak: number) => void
-  private active = 0
-  private peak = 0
-  private canceled: WorkflowCanceledError | null = null
-
-  constructor(limit: number, onPeak: (peak: number) => void) {
-    this.limit = limit
-    this.onPeak = onPeak
-  }
-
-  get activeCount(): number {
-    return this.active
-  }
-
-  schedule<T>(run: () => Promise<T>, signal: AbortSignal): Promise<T> {
-    if (this.canceled !== null || signal.aborted) {
-      return Promise.reject(this.canceled ?? new WorkflowCanceledError())
-    }
-    return new Promise<T>((resolve, reject) => {
-      this.pending.push({
-        reject,
-        resolve: (value) => resolve(value as T),
-        run: async () => run()
-      })
-      this.drain()
-    })
-  }
-
-  cancel(error: WorkflowCanceledError): void {
-    if (this.canceled !== null) {
-      return
-    }
-    this.canceled = error
-    while (this.pending.length > 0) {
-      this.pending.shift()?.reject(error)
-    }
-  }
-
-  private drain(): void {
-    while (
-      this.active < this.limit &&
-      this.pending.length > 0 &&
-      this.canceled === null
-    ) {
-      const task = this.pending.shift()
-      if (!task) {
-        return
-      }
-      this.active += 1
-      this.peak = Math.max(this.peak, this.active)
-      this.onPeak(this.peak)
-      Promise.resolve()
-        .then(task.run)
-        .then(task.resolve, task.reject)
-        .finally(() => {
-          this.active -= 1
-          this.drain()
-        })
-    }
-  }
 }
 
 export type WorkflowRunStateOptions = {
@@ -312,9 +228,16 @@ export class WorkflowRunState {
   }
 }
 
-export function resolveWorkflowCaps(
+const validateCap = (value: number, name: string): number => {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new TypeError(`${name} must be a positive safe integer`)
+  }
+  return value
+}
+
+export const resolveWorkflowCaps = (
   options: WorkflowCapOptions = {}
-): WorkflowCaps {
+): WorkflowCaps => {
   const available = Math.max(1, cpus().length - 2)
   return {
     maxAgentsPerRun: validateCap(
@@ -334,11 +257,4 @@ export function resolveWorkflowCaps(
       "maxWorkflowDepth"
     )
   }
-}
-
-function validateCap(value: number, name: string): number {
-  if (!Number.isSafeInteger(value) || value < 1) {
-    throw new TypeError(`${name} must be a positive safe integer`)
-  }
-  return value
 }
