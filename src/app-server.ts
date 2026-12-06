@@ -1554,31 +1554,30 @@ export class AppServerClient {
     const { turnId } = execution
     execution.state = "interrupting"
     execution.interruptPromise = (async () => {
-      try {
-        readTurnInterruptResult(
-          await this.request("turn/interrupt", {
-            threadId: execution.threadId,
-            turnId
-          })
-        )
-        if (execution.terminalStatus === null) {
-          this.emitEvent(execution, "turn/interrupt", {
-            item: null,
-            itemType: null,
-            lifecycle: "intermediate",
-            status: "interrupt-requested",
-            subject: "turn",
-            type: "lifecycle"
-          })
-        }
-      } catch (error) {
-        if (execution.state === "interrupting") {
-          execution.state = "active"
-        }
-        execution.interruptPromise = null
-        throw error
+      readTurnInterruptResult(
+        await this.request("turn/interrupt", {
+          threadId: execution.threadId,
+          turnId
+        })
+      )
+      if (execution.terminalStatus === null) {
+        this.emitEvent(execution, "turn/interrupt", {
+          item: null,
+          itemType: null,
+          lifecycle: "intermediate",
+          status: "interrupt-requested",
+          subject: "turn",
+          type: "lifecycle"
+        })
       }
-    })()
+      // oxlint-disable-next-line promise/prefer-await-to-callbacks -- the chained .catch settles interruptPromise one microtask later than an inner try/catch; callers observe that ordering
+    })().catch((error: unknown) => {
+      if (execution.state === "interrupting") {
+        execution.state = "active"
+      }
+      execution.interruptPromise = null
+      throw error
+    })
     return execution.interruptPromise
   }
 
