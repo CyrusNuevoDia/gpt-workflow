@@ -1,5 +1,11 @@
 # gpt-workflow
 
+## 0.4.6
+
+### Patch Changes
+
+- 254a273: Internal cleanup with no API changes: linting and formatting moved from Biome to oxlint and oxfmt, and classes were split into their own modules, so the published package contains more files.
+
 ## 0.4.5
 
 ### Patch Changes

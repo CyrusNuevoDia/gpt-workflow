@@ -1,6 +1,6 @@
 {
   "name": "gpt-workflow",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "description": "Deterministic multi-agent workflows powered by Codex App Server",
   "homepage": "https://github.com/CyrusNuevoDia/gpt-workflow#readme",
   "bugs": {
